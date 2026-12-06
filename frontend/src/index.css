@@ -1,0 +1,156 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/* Mode sombre piloté par la classe "dark" (ThemeContext), comme au TP2. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Couleurs sémantiques : la valeur change avec le thème, les classes restent les mêmes
+   (bg-surface/70, text-muted, bg-accent...). */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-danger: var(--danger);
+  --color-serie: var(--serie);
+}
+
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --animate-lueur: lueur 18s ease-in-out infinite alternate;
+  --animate-lueur-inverse: lueur 24s ease-in-out infinite alternate-reverse;
+  @keyframes lueur {
+    0% { transform: translate3d(-6%, -4%, 0) scale(1); }
+    100% { transform: translate3d(6%, 5%, 0) scale(1.15); }
+  }
+}
+
+/* Jour */
+:root {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --ink: #0b1220;
+  --muted: #4b5567;
+  --accent: #f5a524;
+  --accent-ink: #8f5200;
+  --on-accent: #1b1203;
+  --ok: #047857;
+  --danger: #be123c;
+  /* Barres de graphique : ambre assombri, validé (contraste 3:1 sur la carte, bande de luminance). */
+  --serie: #c27a00;
+  color-scheme: light;
+}
+
+/* Nuit (par défaut). Ambre "lampe au sodium" sur bleu nuit. */
+.dark {
+  --bg: #020617;
+  --surface: #0f172a;
+  --ink: #e8edf5;
+  --muted: #94a3b8;
+  --accent: #ffb23f;
+  --accent-ink: #ffc061;
+  --on-accent: #1b1203;
+  --ok: #34d399;
+  --danger: #fb7185;
+  --serie: #d98a12;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    min-height: 100svh;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  input[type="range"] {
+    accent-color: var(--accent);
+  }
+}
+
+/* Grain discret posé sur les fonds photo (AnimatedBackground, hero). */
+@utility grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Modale : <dialog> natif (focus piégé, Échap, fond inerte) avec entrée en @starting-style. */
+dialog.modal {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity 180ms var(--ease-out-strong),
+    transform 180ms var(--ease-out-strong),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+dialog.modal[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: 240ms;
+}
+@starting-style {
+  dialog.modal[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+dialog.modal::backdrop {
+  background: rgb(2 6 23 / 0);
+  transition: background-color 240ms ease, overlay 240ms allow-discrete, display 240ms allow-discrete;
+}
+dialog.modal[open]::backdrop {
+  background: rgb(2 6 23 / 0.65);
+}
+@starting-style {
+  dialog.modal[open]::backdrop {
+    background: rgb(2 6 23 / 0);
+  }
+}
+
+/* Mouvement réduit : moins de mouvement, pas zéro. Les boucles s'arrêtent (sauf les
+   indicateurs de chargement), les déplacements (survol, appui, entrée de la modale)
+   se font sans transition ; les fondus et changements de couleur restent. Les
+   animations GSAP sont, elles, filtrées par gsap.matchMedia(MOTION_OK). */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  html {
+    scroll-behavior: auto !important;
+  }
+  *:not(dialog.modal),
+  *::before,
+  *::after {
+    transition-property: color, background-color, border-color, text-decoration-color, opacity, box-shadow, filter !important;
+  }
+  dialog.modal {
+    transform: none;
+  }
+  @starting-style {
+    dialog.modal[open] {
+      transform: none;
+    }
+  }
+}

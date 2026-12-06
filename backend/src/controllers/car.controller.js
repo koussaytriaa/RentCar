@@ -1,0 +1,237 @@
+import Car, { CARBURANTS, BOITES } from "../models/Car.js";
+import Booking, { ACTIVE_STATUTS } from "../models/Booking.js";
+import {
+  isValidId,
+  isNonEmptyString,
+  escapeRegex,
+  parseDay,
+  today,
+  isImageUrl,
+} from "../utils/validate.js";
+
+const MAX_IMAGES = 6;
+
+function validateCarInput(body) {
+  const { marque, modele, annee, prixParJour, ville, carburant, boite, places, images, description } = body;
+  const anneeMax = new Date().getFullYear() + 1;
+
+  if (!isNonEmptyString(marque, 40)) return "La marque est obligatoire (40 caractères max).";
+  if (!isNonEmptyString(modele, 60)) return "Le modèle est obligatoire (60 caractères max).";
+  if (!Number.isInteger(Number(annee)) || annee === "" || Number(annee) < 1990 || Number(annee) > anneeMax)
+    return `L'année doit être comprise entre 1990 et ${anneeMax}.`;
+  if (prixParJour === "" || !Number.isFinite(Number(prixParJour)) || Number(prixParJour) < 1 || Number(prixParJour) > 10000)
+    return "Le prix par jour doit être compris entre 1 et 10 000 DT.";
+  if (!isNonEmptyString(ville, 60)) return "La ville est obligatoire.";
+  if (!CARBURANTS.includes(carburant)) return "Carburant invalide.";
+  if (!BOITES.includes(boite)) return "Type de boîte invalide.";
+  if (!Number.isInteger(Number(places)) || places === "" || Number(places) < 1 || Number(places) > 9)
+    return "Le nombre de places doit être compris entre 1 et 9.";
+  if (images !== undefined) {
+    if (!Array.isArray(images) || images.length > MAX_IMAGES)
+      return `${MAX_IMAGES} images maximum.`;
+    if (!images.every(isImageUrl)) return "Chaque image doit être une adresse http(s) ou une photo du catalogue (/cars/nom.webp).";
+  }
+  if (description !== undefined && (typeof description !== "string" || description.length > 1500))
+    return "La description ne doit pas dépasser 1500 caractères.";
+  return null;
+}
+
+// Liste blanche des champs modifiables par l'agence (jamais statut ni owner).
+// "tunis", "TUNIS " et "Tunis" : une seule ville (liste des villes, filtres).
+const normaliserVille = (v) =>
+  v
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("fr")
+    .replace(/(^|[\s'-])(\p{L})/gu, (m, sep, lettre) => sep + lettre.toLocaleUpperCase("fr"));
+
+const pickCarFields = (body) => ({
+  marque: body.marque.trim(),
+  modele: body.modele.trim(),
+  annee: Number(body.annee),
+  prixParJour: Number(body.prixParJour),
+  ville: normaliserVille(body.ville),
+  carburant: body.carburant,
+  boite: body.boite,
+  places: Number(body.places),
+  images: (body.images || []).map((url) => url.trim()),
+  description: (body.description || "").trim(),
+});
+
+// ---------- Public ----------
+
+// GET /api/cars?ville&prixMax&carburant&boite&dateDebut&dateFin
+export const getCars = async (req, res) => {
+  try {
+    const { ville, prixMax, carburant, boite, dateDebut, dateFin } = req.query;
+    const filter = { statut: "approuvee" };
+
+    if (typeof ville === "string" && ville.trim())
+      filter.ville = new RegExp(escapeRegex(ville.trim()), "i");
+
+    if (prixMax !== undefined && prixMax !== "") {
+      const max = Number(prixMax);
+      if (!Number.isFinite(max) || max <= 0)
+        return res.status(400).json({ message: "Le prix maximum est invalide." });
+      filter.prixParJour = { $lte: max };
+    }
+
+    if (carburant !== undefined && carburant !== "") {
+      if (!CARBURANTS.includes(carburant)) return res.status(400).json({ message: "Carburant invalide." });
+      filter.carburant = carburant;
+    }
+
+    if (boite !== undefined && boite !== "") {
+      if (!BOITES.includes(boite)) return res.status(400).json({ message: "Type de boîte invalide." });
+      filter.boite = boite;
+    }
+
+    // Avec des dates : on retire les voitures déjà réservées (en attente ou confirmées)
+    // sur une période qui chevauche [dateDebut, dateFin[.
+    if (dateDebut || dateFin) {
+      const debut = parseDay(dateDebut);
+      const fin = parseDay(dateFin);
+      if (!debut || !fin)
+        return res.status(400).json({ message: "Les dates doivent être au format AAAA-MM-JJ." });
+      if (fin <= debut)
+        return res.status(400).json({ message: "La date de retour doit être après la date de départ." });
+
+      const busyCarIds = await Booking.distinct("car", {
+        statut: { $in: ACTIVE_STATUTS },
+        dateDebut: { $lt: fin },
+        dateFin: { $gt: debut },
+      });
+      filter._id = { $nin: busyCarIds };
+    }
+
+    const cars = await Car.find(filter).sort({ createdAt: -1 }).populate("owner", "nom");
+    res.json({ cars });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// GET /api/cars/options : listes de choix partagées avec le frontend (évite de les dupliquer)
+// + chiffres du catalogue publié (nombre de voitures, prix min et max).
+export const getCarOptions = async (req, res) => {
+  try {
+    const [villes, [chiffres]] = await Promise.all([
+      Car.distinct("ville", { statut: "approuvee" }),
+      Car.aggregate([
+        { $match: { statut: "approuvee" } },
+        { $group: { _id: null, total: { $sum: 1 }, prixMin: { $min: "$prixParJour" }, prixMax: { $max: "$prixParJour" } } },
+      ]),
+    ]);
+    res.json({
+      options: {
+        carburants: CARBURANTS,
+        boites: BOITES,
+        villes: villes.sort((a, b) => a.localeCompare(b, "fr")),
+        total: chiffres?.total || 0,
+        prixMin: chiffres?.prixMin || 0,
+        prixMax: chiffres?.prixMax || 0,
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// GET /api/cars/:id : voiture approuvée + périodes déjà réservées (dates seulement).
+export const getCar = async (req, res) => {
+  try {
+    if (!isValidId(req.params.id))
+      return res.status(400).json({ message: "Identifiant invalide." });
+
+    const car = await Car.findOne({ _id: req.params.id, statut: "approuvee" }).populate(
+      "owner",
+      "nom telephone"
+    );
+    if (!car) return res.status(404).json({ message: "Voiture introuvable." });
+
+    const reservations = await Booking.find(
+      { car: car._id, statut: { $in: ACTIVE_STATUTS }, dateFin: { $gt: today() } },
+      { dateDebut: 1, dateFin: 1, _id: 0 }
+    ).sort({ dateDebut: 1 });
+
+    res.json({ car, reservations });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// ---------- Agence (toujours filtré par owner) ----------
+
+export const getMyCars = async (req, res) => {
+  try {
+    const cars = await Car.find({ owner: req.user.id }).sort({ createdAt: -1 });
+    res.json({ cars });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+export const createCar = async (req, res) => {
+  try {
+    const error = validateCarInput(req.body);
+    if (error) return res.status(400).json({ message: error });
+
+    const car = await Car.create({ ...pickCarFields(req.body), owner: req.user.id });
+    res.status(201).json({ car });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// Une voiture modifiée repasse "en_attente" : l'admin doit la revalider.
+export const updateCar = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    const error = validateCarInput(req.body);
+    if (error) return res.status(400).json({ message: error });
+
+    const car = await Car.findOneAndUpdate(
+      { _id: id, owner: req.user.id },
+      { $set: { ...pickCarFields(req.body), statut: "en_attente" } },
+      { returnDocument: "after", runValidators: true }
+    );
+    if (!car) return res.status(404).json({ message: "Voiture introuvable." });
+    res.json({ car });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+export const deleteCar = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    const car = await Car.findOne({ _id: id, owner: req.user.id });
+    if (!car) return res.status(404).json({ message: "Voiture introuvable." });
+
+    const enCours = await Booking.exists({
+      car: car._id,
+      statut: { $in: ACTIVE_STATUTS },
+      dateFin: { $gt: today() },
+    });
+    if (enCours)
+      return res
+        .status(409)
+        .json({ message: "Impossible de supprimer : cette voiture a des réservations en cours." });
+
+    await car.deleteOne();
+    res.json({ message: "Voiture supprimée." });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};

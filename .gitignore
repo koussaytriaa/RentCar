@@ -1,0 +1,13 @@
+# Dépendances et builds (jamais commités)
+node_modules/
+dist/
+
+# Secrets : seuls les .env.example sont versionnés
+.env
+.env.local
+
+# Divers
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
