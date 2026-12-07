@@ -6,7 +6,7 @@ import useAuth from "../hooks/useAuth";
 import { apiRequest } from "../lib/api";
 import { homeFor } from "../lib/constants";
 import { wrap } from "../styles";
-import authBg from "../assets/auth.webp";
+import sportNuit from "../assets/vitrine/sport-nuit.webp";
 
 // Page demandée avant la redirection vers /login, si elle convient au rôle.
 function destination(from, role) {
@@ -31,7 +31,7 @@ export default function LoginPage() {
 
   return (
     <div className="dark relative min-h-svh text-ink">
-      <AnimatedBackground image={authBg} imagePosition="70% 50%" />
+      <AnimatedBackground car={sportNuit} />
       <div className={`${wrap} flex min-h-svh items-center pt-24 pb-16`}>
         <div className="w-full max-w-md">
           <h1 className="font-stretch-expanded text-4xl font-extrabold tracking-tight sm:text-5xl">Bon retour.</h1>

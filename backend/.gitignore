@@ -1,3 +1,5 @@
 node_modules/
 .env
 *.log
+# Photos téléversées par les agences (contenu des utilisateurs, jamais commité)
+uploads/

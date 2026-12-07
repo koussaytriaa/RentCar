@@ -28,7 +28,7 @@ export default function Footer() {
       </div>
       <div className={wrap}>
         <p className="border-t border-ink/10 py-5 text-xs text-muted">
-          © {ANNEE} RentCar, projet universitaire LI3. Images générées par IA avec Canva et Figma.
+          © {ANNEE} RentCar, projet universitaire LI3. Images générées par IA avec Figma, voitures détourées avec Adobe.
         </p>
       </div>
     </footer>

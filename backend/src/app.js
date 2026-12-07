@@ -8,6 +8,9 @@ import carRoutes from "./routes/car.routes.js";
 import bookingRoutes from "./routes/booking.routes.js";
 import complaintRoutes from "./routes/complaint.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
+import uploadRoutes from "./routes/upload.routes.js";
+import reviewRoutes from "./routes/review.routes.js";
+import { UPLOADS_DIR } from "./utils/uploads.js";
 import { notFound, errorHandler } from "./middleware/error.js";
 
 const app = express();
@@ -32,13 +35,36 @@ const authLimiter = rateLimit({
   message: { message: "Trop de tentatives. Réessayez dans quelques minutes." },
 });
 
+// 60 envois de photos par IP toutes les 15 minutes (le disque n'est pas illimité).
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Trop d'envois de photos. Réessayez dans quelques minutes." },
+});
+
 app.get("/", (req, res) => res.json({ message: "API RentCar opérationnelle" }));
+
+// Photos téléversées par les agences, en lecture seule. Le Content-Type vient de
+// l'extension choisie par le serveur (nosniff via helmet). helmet bloque par défaut
+// l'affichage depuis une autre origine : le frontend (autre port) doit pouvoir les charger.
+app.use(
+  "/uploads",
+  (req, res, next) => {
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    next();
+  },
+  express.static(UPLOADS_DIR, { index: false, dotfiles: "deny", maxAge: "30d", immutable: true })
+);
 
 app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/cars", carRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/complaints", complaintRoutes);
+app.use("/api/reviews", reviewRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/uploads", uploadLimiter, uploadRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

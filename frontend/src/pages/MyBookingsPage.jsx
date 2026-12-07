@@ -3,19 +3,24 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarDays, CarFront, Phone } from "lucide-react";
 import AnimatedBackground from "../components/layout/AnimatedBackground";
 import ComplaintForm from "../components/forms/ComplaintForm";
+import ReviewForm from "../components/forms/ReviewForm";
+import Stars from "../components/ui/Stars";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Modal from "../components/ui/Modal";
 import useFetch from "../hooks/useFetch";
-import { apiRequest } from "../lib/api";
+import { apiRequest, createReview, deleteReview } from "../lib/api";
 import { firstCarImage } from "../lib/images";
 import { aujourdhui, formatDate, formatPeriode, formatPrix, joursEntre, pluriel } from "../lib/format";
 import { messageErreur, messageSucces, titrePage, titreSection, wrap } from "../styles";
 
 const ACTIVES = ["en_attente", "confirmee"];
 
-function BookingRow({ booking, plainteOuverte, onCancel, onComplain }) {
+// Même règle que l'API : on note une location confirmée dont le jour du retour est arrivé.
+const estTerminee = (b) => b.statut === "confirmee" && b.dateFin.slice(0, 10) <= aujourdhui();
+
+function BookingRow({ booking, plainteOuverte, avis, onCancel, onComplain, onReview, onDeleteReview }) {
   const car = booking.car;
   const image = firstCarImage(car);
   // Même règle que l'API : une demande en attente s'annule toujours, une location
@@ -56,6 +61,20 @@ function BookingRow({ booking, plainteOuverte, onCancel, onComplain }) {
             </span>
           )}
         </p>
+        {avis && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="text-muted">Votre avis</span>
+            <Stars note={avis.note} size="sm" />
+            {avis.commentaire && <span className="line-clamp-1 max-w-md text-ink/80">« {avis.commentaire} »</span>}
+            <button
+              type="button"
+              onClick={() => onDeleteReview(avis)}
+              className="font-semibold text-ink/70 underline-offset-4 hover:text-danger hover:underline"
+            >
+              Supprimer<span className="sr-only"> mon avis</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-row items-center justify-between gap-4 sm:flex-col sm:items-end">
@@ -64,6 +83,11 @@ function BookingRow({ booking, plainteOuverte, onCancel, onComplain }) {
           {annulable && (
             <Button variant="danger" size="sm" onClick={() => onCancel(booking)}>
               Annuler
+            </Button>
+          )}
+          {car && !avis && estTerminee(booking) && (
+            <Button size="sm" onClick={() => onReview(booking)}>
+              Donner mon avis
             </Button>
           )}
           {!plainteOuverte && (
@@ -82,9 +106,12 @@ export default function MyBookingsPage() {
   const navigate = useNavigate();
   const bookingsReq = useFetch("/bookings/mine");
   const complaintsReq = useFetch("/complaints/mine");
+  const reviewsReq = useFetch("/reviews/mine");
   const [flash, setFlash] = useState(location.state?.flash || "");
   const [aAnnuler, setAAnnuler] = useState(null);
   const [plainteSur, setPlainteSur] = useState(null);
+  const [avisSur, setAvisSur] = useState(null);
+  const [avisASupprimer, setAvisASupprimer] = useState(null);
   const [actionError, setActionError] = useState("");
   const [cancelling, setCancelling] = useState(false);
 
@@ -101,6 +128,12 @@ export default function MyBookingsPage() {
   const plaintesOuvertes = useMemo(
     () => new Set(complaints.filter((c) => c.statut === "ouverte").map((c) => c.booking?._id)),
     [complaints]
+  );
+
+  // Avis déjà donnés, par réservation (un seul possible par réservation).
+  const avisParReservation = useMemo(
+    () => new Map((reviewsReq.data?.reviews || []).map((r) => [r.booking, r])),
+    [reviewsReq.data]
   );
 
   const aVenir = bookings.filter((b) => ACTIVES.includes(b.statut) && b.dateFin.slice(0, 10) > aujourdhui());
@@ -134,6 +167,28 @@ export default function MyBookingsPage() {
     setPlainteSur(null);
   }
 
+  async function sendReview({ note, commentaire }) {
+    const { review } = await createReview({ booking: avisSur._id, note, commentaire });
+    reviewsReq.setData((d) => ({ reviews: [review, ...(d?.reviews || [])] }));
+    setFlash("Merci ! Votre avis est publié sur la page de la voiture.");
+    setAvisSur(null);
+  }
+
+  async function confirmDeleteReview() {
+    setCancelling(true);
+    setActionError("");
+    try {
+      await deleteReview(avisASupprimer._id);
+      reviewsReq.setData((d) => ({ reviews: d.reviews.filter((r) => r._id !== avisASupprimer._id) }));
+      setFlash("Avis supprimé.");
+      setAvisASupprimer(null);
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   const renderList = (list) => (
     <ul className="mt-5 space-y-4">
       {list.map((b) => (
@@ -141,11 +196,17 @@ export default function MyBookingsPage() {
           key={b._id}
           booking={b}
           plainteOuverte={plaintesOuvertes.has(b._id)}
+          avis={avisParReservation.get(b._id)}
           onCancel={(booking) => {
             setActionError("");
             setAAnnuler(booking);
           }}
           onComplain={setPlainteSur}
+          onReview={setAvisSur}
+          onDeleteReview={(review) => {
+            setActionError("");
+            setAvisASupprimer(review);
+          }}
         />
       ))}
     </ul>
@@ -158,7 +219,9 @@ export default function MyBookingsPage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className={titrePage}>Mes réservations</h1>
-            <p className="mt-2 text-muted">Suivez vos demandes, annulez avant le départ et signalez un problème.</p>
+            <p className="mt-2 text-muted">
+              Suivez vos demandes, annulez avant le départ, signalez un problème et notez vos locations terminées.
+            </p>
           </div>
           <Button to="/accueil#recherche">Réserver une autre voiture</Button>
         </div>
@@ -284,6 +347,35 @@ export default function MyBookingsPage() {
         }
       >
         <ComplaintForm onSubmit={sendComplaint} onCancel={() => setPlainteSur(null)} />
+      </Modal>
+
+      <Modal
+        open={Boolean(avisSur)}
+        onClose={() => setAvisSur(null)}
+        title="Donner mon avis"
+        description={
+          avisSur?.car ? `${avisSur.car.marque} ${avisSur.car.modele}, ${formatPeriode(avisSur.dateDebut, avisSur.dateFin)}` : undefined
+        }
+      >
+        <ReviewForm onSubmit={sendReview} onCancel={() => setAvisSur(null)} />
+      </Modal>
+
+      <Modal
+        open={Boolean(avisASupprimer)}
+        onClose={() => setAvisASupprimer(null)}
+        title="Supprimer votre avis ?"
+        description={avisASupprimer?.car ? `${avisASupprimer.car.marque} ${avisASupprimer.car.modele}` : undefined}
+      >
+        <p className="text-ink/85">L'avis disparaît de la page de la voiture. Vous pourrez en donner un nouveau pour cette location.</p>
+        {actionError && <p role="alert" className={`${messageErreur} mt-4`}>{actionError}</p>}
+        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button variant="ghost" onClick={() => setAvisASupprimer(null)}>
+            Garder l'avis
+          </Button>
+          <Button variant="danger" loading={cancelling} onClick={confirmDeleteReview}>
+            Supprimer l'avis
+          </Button>
+        </div>
       </Modal>
     </div>
   );

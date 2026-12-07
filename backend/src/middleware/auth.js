@@ -2,8 +2,9 @@ import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { isValidId } from "../utils/validate.js";
 
-// 401 : pas de token, token invalide, ou compte supprimé depuis ("qui êtes-vous ?").
-// Le rôle est relu en base : un token ne garde pas un droit retiré entre-temps.
+// 401 : pas de token, token invalide, compte supprimé ou suspendu depuis ("qui êtes-vous ?").
+// Le compte est relu en base : un token ne garde pas un droit retiré entre-temps,
+// et une suspension coupe aussitôt les sessions ouvertes (le frontend se déconnecte sur 401).
 export const protect = async (req, res, next) => {
   const [scheme, token] = (req.headers.authorization || "").split(" ");
   if (scheme !== "Bearer" || !token)
@@ -17,8 +18,10 @@ export const protect = async (req, res, next) => {
   }
 
   try {
-    const user = isValidId(payload.id) ? await User.findById(payload.id).select("role") : null;
+    const user = isValidId(payload.id) ? await User.findById(payload.id).select("role suspendu") : null;
     if (!user) return res.status(401).json({ message: "Compte introuvable : reconnectez-vous." });
+    if (user.suspendu)
+      return res.status(401).json({ message: "Ce compte a été suspendu par l'administrateur." });
     req.user = { id: user.id, role: user.role };
     next();
   } catch (err) {

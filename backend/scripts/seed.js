@@ -1,5 +1,5 @@
 // Remplit la base avec des données de démonstration.
-// ATTENTION : vide d'abord les collections users, cars, bookings et complaints.
+// ATTENTION : vide d'abord les collections users, cars, bookings, complaints et reviews.
 // Usage : npm run seed
 import "dotenv/config";
 import mongoose from "mongoose";
@@ -8,6 +8,7 @@ import User from "../src/models/User.js";
 import Car from "../src/models/Car.js";
 import Booking from "../src/models/Booking.js";
 import Complaint from "../src/models/Complaint.js";
+import Review from "../src/models/Review.js";
 import { today, daysBetween } from "../src/utils/validate.js";
 
 if (process.env.NODE_ENV === "production") {
@@ -77,7 +78,13 @@ async function seed() {
   await mongoose.connect(process.env.MONGO_URI);
   console.log("MongoDB connecté :", mongoose.connection.name);
 
-  await Promise.all([User.deleteMany({}), Car.deleteMany({}), Booking.deleteMany({}), Complaint.deleteMany({})]);
+  await Promise.all([
+    User.deleteMany({}),
+    Car.deleteMany({}),
+    Booking.deleteMany({}),
+    Complaint.deleteMany({}),
+    Review.deleteMany({}),
+  ]);
 
   const users = {};
   for (const { key, password, ...data } of USERS) {
@@ -120,9 +127,27 @@ async function seed() {
     },
   ]);
 
+  // Avis sur des locations terminées. Explorer (Yasmine) et BMW Série 4 (Karim) restent
+  // sans avis pour montrer le bouton « Donner mon avis ».
+  const REVIEWS = [
+    [3, 4, "Voiture propre et très confortable. Seul bémol : le retard à la livraison."],
+    [7, 3, "Golf agréable sur la route, mais la climatisation a lâché deux jours."],
+    [8, 5, "Silencieuse et vraiment sobre : moins de 5 L/100 km entre Tunis et Bizerte."],
+  ];
+  await Review.create(
+    REVIEWS.map(([i, note, commentaire]) => ({
+      booking: bookings[i]._id,
+      client: bookings[i].client,
+      car: bookings[i].car,
+      note,
+      commentaire,
+    }))
+  );
+
   console.log(
     `Seed terminé : ${USERS.length} utilisateurs, ${CARS.length} voitures ` +
-      `(${CARS.filter((c) => !c.statut).length} approuvées), ${BOOKINGS.length} réservations, 2 réclamations.`
+      `(${CARS.filter((c) => !c.statut).length} approuvées), ${BOOKINGS.length} réservations, ` +
+      `2 réclamations, ${REVIEWS.length} avis.`
   );
   console.table(USERS.map(({ email, password, role }) => ({ role, email, password })));
 }

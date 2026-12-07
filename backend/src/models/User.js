@@ -10,6 +10,8 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: "client" },
     telephone: { type: String, trim: true, default: "" },
+    // Exclu par l'administrateur : connexion refusée, voitures retirées du catalogue.
+    suspendu: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

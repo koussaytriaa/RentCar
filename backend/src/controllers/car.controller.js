@@ -1,5 +1,6 @@
 import Car, { CARBURANTS, BOITES } from "../models/Car.js";
 import Booking, { ACTIVE_STATUTS } from "../models/Booking.js";
+import Review from "../models/Review.js";
 import {
   isValidId,
   isNonEmptyString,
@@ -8,8 +9,11 @@ import {
   today,
   isImageUrl,
 } from "../utils/validate.js";
+import { filtreCatalogue } from "../utils/catalogue.js";
+import { nettoyerPhotos } from "../utils/uploads.js";
 
 const MAX_IMAGES = 6;
+const SANS_AVIS = { moyenne: 0, nombre: 0 };
 
 function validateCarInput(body) {
   const { marque, modele, annee, prixParJour, ville, carburant, boite, places, images, description } = body;
@@ -29,7 +33,8 @@ function validateCarInput(body) {
   if (images !== undefined) {
     if (!Array.isArray(images) || images.length > MAX_IMAGES)
       return `${MAX_IMAGES} images maximum.`;
-    if (!images.every(isImageUrl)) return "Chaque image doit être une adresse http(s) ou une photo du catalogue (/cars/nom.webp).";
+    if (!images.every(isImageUrl))
+      return "Photo invalide : ajoutez-la avec le bouton « Ajouter des photos » (JPEG, PNG ou WebP).";
   }
   if (description !== undefined && (typeof description !== "string" || description.length > 1500))
     return "La description ne doit pas dépasser 1500 caractères.";
@@ -64,7 +69,7 @@ const pickCarFields = (body) => ({
 export const getCars = async (req, res) => {
   try {
     const { ville, prixMax, carburant, boite, dateDebut, dateFin } = req.query;
-    const filter = { statut: "approuvee" };
+    const filter = await filtreCatalogue();
 
     if (typeof ville === "string" && ville.trim())
       filter.ville = new RegExp(escapeRegex(ville.trim()), "i");
@@ -105,7 +110,9 @@ export const getCars = async (req, res) => {
     }
 
     const cars = await Car.find(filter).sort({ createdAt: -1 }).populate("owner", "nom");
-    res.json({ cars });
+    // Note moyenne et nombre d'avis, en une seule requête pour toute la liste.
+    const avis = await Review.statsParVoiture(cars.map((c) => c._id));
+    res.json({ cars: cars.map((c) => ({ ...c.toJSON(), avis: avis.get(String(c._id)) || SANS_AVIS })) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -116,10 +123,11 @@ export const getCars = async (req, res) => {
 // + chiffres du catalogue publié (nombre de voitures, prix min et max).
 export const getCarOptions = async (req, res) => {
   try {
+    const catalogue = await filtreCatalogue();
     const [villes, [chiffres]] = await Promise.all([
-      Car.distinct("ville", { statut: "approuvee" }),
+      Car.distinct("ville", catalogue),
       Car.aggregate([
-        { $match: { statut: "approuvee" } },
+        { $match: catalogue },
         { $group: { _id: null, total: { $sum: 1 }, prixMin: { $min: "$prixParJour" }, prixMax: { $max: "$prixParJour" } } },
       ]),
     ]);
@@ -139,24 +147,27 @@ export const getCarOptions = async (req, res) => {
   }
 };
 
-// GET /api/cars/:id : voiture approuvée + périodes déjà réservées (dates seulement).
+// GET /api/cars/:id : voiture du catalogue + périodes déjà réservées (dates seulement).
 export const getCar = async (req, res) => {
   try {
     if (!isValidId(req.params.id))
       return res.status(400).json({ message: "Identifiant invalide." });
 
-    const car = await Car.findOne({ _id: req.params.id, statut: "approuvee" }).populate(
+    const car = await Car.findOne({ _id: req.params.id, ...(await filtreCatalogue()) }).populate(
       "owner",
       "nom telephone"
     );
     if (!car) return res.status(404).json({ message: "Voiture introuvable." });
 
-    const reservations = await Booking.find(
-      { car: car._id, statut: { $in: ACTIVE_STATUTS }, dateFin: { $gt: today() } },
-      { dateDebut: 1, dateFin: 1, _id: 0 }
-    ).sort({ dateDebut: 1 });
+    const [reservations, avis] = await Promise.all([
+      Booking.find(
+        { car: car._id, statut: { $in: ACTIVE_STATUTS }, dateFin: { $gt: today() } },
+        { dateDebut: 1, dateFin: 1, _id: 0 }
+      ).sort({ dateDebut: 1 }),
+      Review.statsParVoiture([car._id]),
+    ]);
 
-    res.json({ car, reservations });
+    res.json({ car: { ...car.toJSON(), avis: avis.get(String(car._id)) || SANS_AVIS }, reservations });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -197,12 +208,17 @@ export const updateCar = async (req, res) => {
     const error = validateCarInput(req.body);
     if (error) return res.status(400).json({ message: error });
 
+    const avant = await Car.findOne({ _id: id, owner: req.user.id }).select("images");
+    if (!avant) return res.status(404).json({ message: "Voiture introuvable." });
+
     const car = await Car.findOneAndUpdate(
       { _id: id, owner: req.user.id },
       { $set: { ...pickCarFields(req.body), statut: "en_attente" } },
       { returnDocument: "after", runValidators: true }
     );
     if (!car) return res.status(404).json({ message: "Voiture introuvable." });
+    // Photos retirées de l'annonce : effacées du disque.
+    await nettoyerPhotos(avant.images.filter((url) => !car.images.includes(url)));
     res.json({ car });
   } catch (err) {
     console.error(err);
@@ -229,6 +245,7 @@ export const deleteCar = async (req, res) => {
         .json({ message: "Impossible de supprimer : cette voiture a des réservations en cours." });
 
     await car.deleteOne();
+    await nettoyerPhotos(car.images);
     res.json({ message: "Voiture supprimée." });
   } catch (err) {
     console.error(err);

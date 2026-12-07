@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Input from "../ui/Input";
 import Select from "../ui/Select";
 import Button from "../ui/Button";
-import { carImageUrl } from "../../lib/images";
+import PhotoPicker from "./PhotoPicker";
 import { messageErreur } from "../../styles";
 
 const VIDE = {
@@ -14,13 +14,11 @@ const VIDE = {
   carburant: "",
   boite: "",
   places: "5",
-  images: "",
+  images: [],
   description: "",
 };
 
 const ANNEE_MAX = new Date().getFullYear() + 1;
-// Une URL https:// ou une photo du catalogue RentCar (/cars/<nom>.webp, déjà dans le site).
-const isImageUrl = (url) => /^https?:\/\/\S+$/i.test(url) || Boolean(carImageUrl(url));
 
 const toForm = (car) =>
   car
@@ -30,15 +28,9 @@ const toForm = (car) =>
         annee: String(car.annee),
         prixParJour: String(car.prixParJour),
         places: String(car.places),
-        images: (car.images || []).join("\n"),
+        images: [...(car.images || [])],
       }
     : VIDE;
-
-const imageList = (text) =>
-  text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
 
 function validate(d) {
   const errors = {};
@@ -55,26 +47,28 @@ function validate(d) {
   if (!d.boite) errors.boite = "Choisissez une boîte.";
   const places = Number(d.places);
   if (!Number.isInteger(places) || places < 1 || places > 9) errors.places = "Entre 1 et 9.";
-  const images = imageList(d.images);
-  if (images.length > 6) errors.images = "6 images maximum.";
-  else if (!images.every(isImageUrl)) errors.images = "Une adresse https:// valide par ligne.";
+  if (d.images.length > 6) errors.images = "6 photos maximum.";
   if (d.description.length > 1500) errors.description = "1500 caractères maximum.";
   return errors;
 }
 
 // Un seul formulaire pour créer ET modifier (car fourni = modification).
-// La page passe une `key` différente pour le remettre à zéro.
-export default function CarForm({ car, options, onSubmit, onCancel }) {
+// La page passe une `key` différente pour le remettre à zéro, et fait les appels
+// API : onSubmit (la voiture) et onUpload (les photos, envoyées dès leur choix).
+export default function CarForm({ car, options, onSubmit, onUpload, onCancel }) {
   const [data, setData] = useState(() => toForm(car));
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [envoiPhotos, setEnvoiPhotos] = useState(false);
+  // Change après chaque publication : remet le sélecteur de photos à zéro (messages compris).
+  const [publications, setPublications] = useState(0);
   const editing = Boolean(car);
 
-  const apercus = useMemo(
-    () => imageList(data.images).filter(isImageUrl).map(carImageUrl).filter(Boolean).slice(0, 6),
-    [data.images]
-  );
+  const setImages = (maj) => {
+    setData((d) => ({ ...d, images: maj(d.images) }));
+    if (errors.images) setErrors((er) => ({ ...er, images: undefined }));
+  };
 
   const update = (e) => {
     const { name, value } = e.target;
@@ -84,6 +78,7 @@ export default function CarForm({ car, options, onSubmit, onCancel }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (envoiPhotos) return; // bouton désactivé ; Entrée dans un champ ne doit pas passer outre
     const found = validate(data);
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -100,10 +95,13 @@ export default function CarForm({ car, options, onSubmit, onCancel }) {
         carburant: data.carburant,
         boite: data.boite,
         places: Number(data.places),
-        images: imageList(data.images),
+        images: data.images,
         description: data.description.trim(),
       });
-      if (!editing) setData(VIDE);
+      if (!editing) {
+        setData(VIDE);
+        setPublications((n) => n + 1);
+      }
     } catch (err) {
       setServerError(err.message);
     } finally {
@@ -132,26 +130,14 @@ export default function CarForm({ car, options, onSubmit, onCancel }) {
         <Select label="Carburant" name="carburant" value={data.carburant} onChange={update} error={errors.carburant} placeholder="Choisir" options={options?.carburants || []} />
         <Select label="Boîte" name="boite" value={data.boite} onChange={update} error={errors.boite} placeholder="Choisir" options={options?.boites || []} />
       </div>
-      <Input
-        as="textarea"
-        label="Photos"
-        name="images"
-        rows={3}
+      <PhotoPicker
+        key={publications}
         value={data.images}
-        onChange={update}
+        onChange={setImages}
+        onUpload={onUpload}
+        onBusyChange={setEnvoiPhotos}
         error={errors.images}
-        hint="Une adresse d'image par ligne (https://…), 6 au maximum."
-        placeholder="https://exemple.com/ma-voiture.jpg"
       />
-      {apercus.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label="Aperçu des photos">
-          {apercus.map((src) => (
-            <li key={src} className="h-16 w-24 overflow-hidden rounded-lg border border-ink/10 bg-ink/5">
-              <img src={src} alt="" className="h-full w-full object-cover" />
-            </li>
-          ))}
-        </ul>
-      )}
       <Input
         as="textarea"
         label="Description"
@@ -176,8 +162,8 @@ export default function CarForm({ car, options, onSubmit, onCancel }) {
             Annuler la modification
           </Button>
         )}
-        <Button type="submit" loading={saving}>
-          {editing ? "Enregistrer et renvoyer en validation" : "Publier la voiture"}
+        <Button type="submit" loading={saving} disabled={envoiPhotos}>
+          {envoiPhotos ? "Envoi des photos…" : editing ? "Enregistrer et renvoyer en validation" : "Publier la voiture"}
         </Button>
       </div>
     </form>

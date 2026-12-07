@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { CalendarDays, MapPin, SearchX } from "lucide-react";
+import { CalendarDays, MapPin } from "lucide-react";
 import CarCard from "../components/CarCard";
+import Counters from "../components/Counters";
 import FilterBar from "../components/FilterBar";
+import HowItWorks from "../components/HowItWorks";
+import Showroom from "../components/Showroom";
 import Button from "../components/ui/Button";
 import useFetch from "../hooks/useFetch";
-import { gsap, ScrollTrigger, useGSAP, MOTION_OK } from "../lib/gsap";
+import { gsap, ScrollTrigger, useGSAP, MOTION_OK, TABLET_MOTION } from "../lib/gsap";
 import { ajouterJours, aujourdhui, formatNombre, formatPeriode, pluriel } from "../lib/format";
 import { champ, messageErreur, wrap } from "../styles";
-import hero from "../assets/hero.webp";
-import heroSm from "../assets/hero-sm.webp";
+import hero from "../assets/hero-nuit.webp";
+import heroSm from "../assets/hero-nuit-sm.webp";
+import crossover from "../assets/vitrine/crossover-argent.webp";
 
 // ---------- Filtres (useReducer) ----------
 // ville / dates : recherche envoyée à l'API quand on valide le formulaire ("applique").
@@ -99,6 +103,24 @@ export default function HomePage() {
       : null;
   const prixPlafond = Math.max(100, Math.ceil((options?.prixMax || 0) / 50) * 50);
 
+  // Vitrine et compteurs : tout le catalogue publié, indépendamment de la recherche
+  // (une recherche ne doit pas changer la hauteur de la vitrine au-dessus des résultats).
+  const vitrineReq = useFetch("/cars");
+  const tousLesCars = vitrineReq.data?.cars;
+  const vitrine = useMemo(
+    () => (tousLesCars ? [...tousLesCars].sort((a, b) => b.prixParJour - a.prixParJour).slice(0, 8) : null),
+    [tousLesCars]
+  );
+  const chiffres = useMemo(() => {
+    if (!options?.total || !tousLesCars) return null;
+    const agences = new Set(tousLesCars.map((c) => c.owner?._id || c.owner)).size;
+    return [
+      { valeur: options.total, label: options.total > 1 ? "voitures en ligne" : "voiture en ligne" },
+      { valeur: options.villes.length, label: options.villes.length > 1 ? "villes de départ" : "ville de départ" },
+      { valeur: agences, label: agences > 1 ? "agences de location" : "agence de location" },
+    ];
+  }, [options, tousLesCars]);
+
   // Liste filtrée et triée : recalculée seulement si les données ou l'affinage changent.
   const voitures = useMemo(() => {
     const list = (data?.cars || []).filter(
@@ -132,16 +154,41 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Entrée du hero : une seule fois au chargement, et pas quand on arrive par une ancre
-  // (retour vers la recherche ou les résultats : le contenu doit être là tout de suite).
+  // Hero :
+  // - entrée une seule fois au chargement (zoom lent de la photo, titre ligne par ligne),
+  //   pas quand on arrive par une ancre (le contenu doit être là tout de suite) ;
+  // - au défilement, la photo continue de zoomer doucement (scrub) et le texte s'efface ;
+  // - à partir de md, le hero est épinglé sans espace réservé (pinSpacing: false) : la
+  //   section suivante glisse par-dessus comme un rideau.
+  // Le zoom au défilement agit sur le cadre [data-hero-bg], l'entrée sur l'image : deux
+  // éléments différents, donc deux "scale" qui ne se marchent pas dessus.
   useGSAP(
     () => {
-      if (location.hash) return undefined;
       const mm = gsap.matchMedia();
-      mm.add(MOTION_OK, () => {
+      mm.add({ motion: MOTION_OK, large: TABLET_MOTION }, (ctx) => {
+        const { motion, large } = ctx.conditions;
+        if (!motion) return;
+        // Un seul déclencheur pour l'épinglage, le zoom et l'effacement : un déclencheur créé
+        // après l'épinglage sur le même élément serait décalé de la durée de l'épinglage.
+        gsap
+          .timeline({
+            defaults: { ease: "none" },
+            scrollTrigger: {
+              trigger: heroRef.current,
+              start: "top top",
+              end: "bottom top",
+              scrub: true,
+              pin: large,
+              pinSpacing: false,
+            },
+          })
+          .to("[data-hero-bg]", { scale: 1.15, duration: 1 }, 0)
+          .to("[data-hero-contenu]", { autoAlpha: 0, y: -40, duration: 0.7 }, 0);
+        if (location.hash) return;
         gsap
           .timeline({ defaults: { ease: "power3.out" } })
-          .from("[data-hero-img]", { scale: 1.08, autoAlpha: 0, duration: 1.8, ease: "power2.out" })
+          // Opacité de départ non nulle : l'image compte tout de suite pour le LCP.
+          .from("[data-hero-img]", { scale: 1.14, opacity: 0.35, duration: 2.6, ease: "power2.out" })
           .from("[data-hero-line] > span", { yPercent: 105, duration: 1, stagger: 0.09 }, 0.25)
           .fromTo(
             "[data-hero-streak]",
@@ -187,11 +234,22 @@ export default function HomePage() {
     { scope: gridRef, dependencies: [data], revertOnUpdate: true }
   );
 
-  // Un affinage déplace les cartes : on recalcule les positions des déclencheurs pour
-  // qu'une carte encore masquée qui remonte dans l'écran apparaisse aussitôt.
+  // Positions des déclencheurs à recalculer quand la mise en page change : un affinage
+  // déplace les cartes, et la vitrine épinglée ajoute sa hauteur de défilement au-dessus
+  // des résultats quand ses voitures arrivent. Les déclencheurs sont créés dans le
+  // désordre (au gré des réponses de l'API) : sort() les remet dans l'ordre de la page.
+  // Ce useEffect du parent passe après les useGSAP des sections (effets des enfants d'abord).
+  const ancreTraitee = useRef(false);
   useEffect(() => {
+    ScrollTrigger.sort();
     ScrollTrigger.refresh();
-  }, [voitures]);
+    // Arrivée par #voitures (retour depuis une fiche) : la vitrine vient de grandir au-dessus,
+    // on redescend une fois sur les résultats.
+    if (!ancreTraitee.current && location.hash === "#voitures" && (vitrineReq.data || vitrineReq.error)) {
+      ancreTraitee.current = true;
+      document.getElementById("voitures")?.scrollIntoView({ block: "start" });
+    }
+  }, [voitures, chiffres, vitrineReq.data, vitrineReq.error, location.hash]);
 
   const set = (field) => (e) => dispatch({ type: "set", field, value: e.target.value });
 
@@ -209,19 +267,24 @@ export default function HomePage() {
     <>
       {/* ---------- Hero (toujours en thème nuit) ---------- */}
       <section ref={heroRef} className="dark relative isolate overflow-hidden bg-bg text-ink">
-        <picture>
-          <source media="(max-width: 767px)" srcSet={heroSm} />
-          <img
-            data-hero-img
-            src={hero}
-            alt=""
-            fetchPriority="high"
-            className="absolute inset-0 -z-20 h-full w-full object-cover object-[50%_50%] md:object-[67%_50%]"
-          />
-        </picture>
-        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-bg via-bg/30 to-bg/10" />
-        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-r from-bg/85 via-bg/30 to-transparent" />
-        <div aria-hidden="true" className="grain absolute inset-0 -z-10 opacity-[0.07] mix-blend-overlay" />
+        {/* Fond : photo (zoom lent), voiles, lueurs sodium et mer, grain. */}
+        <div data-hero-bg aria-hidden="true" className="absolute inset-0 -z-20">
+          <picture>
+            <source media="(max-width: 767px)" srcSet={heroSm} />
+            <img
+              data-hero-img
+              src={hero}
+              alt=""
+              fetchPriority="high"
+              className="h-full w-full object-cover object-[70%_50%] md:object-[72%_50%]"
+            />
+          </picture>
+        </div>
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-bg via-bg/35 to-bg/5" />
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-r from-bg/90 via-bg/35 to-transparent" />
+        <div aria-hidden="true" className="lueur-sodium absolute right-[4%] bottom-[6%] -z-10 size-[44vmax] opacity-35" />
+        <div aria-hidden="true" className="lueur-mer absolute -top-[25%] -left-[15%] -z-10 size-[55vmax] opacity-70" />
+        <div aria-hidden="true" className="grain absolute inset-0 -z-10 opacity-[0.07]" />
         {/* Traînée de phare qui traverse l'écran une fois */}
         <div
           aria-hidden="true"
@@ -229,7 +292,7 @@ export default function HomePage() {
           className="invisible absolute top-[64%] left-0 -z-10 h-px w-2/5 bg-gradient-to-r from-transparent via-accent to-transparent shadow-[0_0_24px_4px_var(--accent)]"
         />
 
-        <div className={`${wrap} flex min-h-svh flex-col justify-end pt-28 pb-10 sm:pb-14`}>
+        <div data-hero-contenu className={`${wrap} flex min-h-svh flex-col justify-end pt-28 pb-16 sm:pb-20`}>
           {/* Une ligne visuelle par masque : chaque ligne monte seule, à toutes les largeurs. */}
           <h1 className="font-stretch-expanded text-[clamp(2.5rem,7vw,5.75rem)] leading-[0.95] font-extrabold tracking-[-0.035em]">
             {["Louez une", "voiture", "partout en", "Tunisie."].map((ligne) => (
@@ -308,6 +371,26 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* ---------- Chiffres (glisse par-dessus le hero) ---------- */}
+      {chiffres && (
+        <div className="-mt-8">
+          <Counters chiffres={chiffres} />
+        </div>
+      )}
+
+      {/* ---------- Vitrine (défilement horizontal épinglé) ---------- */}
+      <Showroom
+        cars={vitrine}
+        loading={vitrineReq.loading}
+        error={vitrineReq.error}
+        onRetry={vitrineReq.reload}
+        total={options?.total}
+        villes={options?.villes.length}
+      />
+
+      {/* ---------- Comment ça marche ---------- */}
+      <HowItWorks />
+
       {/* ---------- Résultats ---------- */}
       <section id="voitures" aria-labelledby="titre-voitures" className={`${wrap} scroll-mt-20 py-16 sm:py-20`}>
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -356,7 +439,7 @@ export default function HomePage() {
             </div>
           ) : voitures.length === 0 ? (
             <div className="flex flex-col items-start gap-4 rounded-2xl border border-dashed border-ink/15 p-8 sm:p-10">
-              <SearchX className="size-8 text-muted" aria-hidden="true" />
+              <img src={crossover} alt="" width="1178" height="604" loading="lazy" className="w-44 opacity-80" />
               <div>
                 <p className="font-stretch-semi-expanded text-xl font-bold">Aucune voiture ne correspond.</p>
                 <p className="mt-1 text-muted">Changez de ville ou de dates, ou relâchez un filtre.</p>

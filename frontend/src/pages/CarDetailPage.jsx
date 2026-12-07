@@ -1,6 +1,8 @@
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CalendarX2, CarFront, Phone } from "lucide-react";
 import BookingForm from "../components/forms/BookingForm";
+import ReviewList from "../components/ReviewList";
+import { NoteMoyenne } from "../components/ui/Stars";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import useFetch from "../hooks/useFetch";
@@ -30,6 +32,7 @@ export default function CarDetailPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { data, loading, error } = useFetch(`/cars/${id}`);
+  const reviewsReq = useFetch(`/reviews/car/${id}`);
 
   const car = data?.car;
   const reservations = data?.reservations || [];
@@ -93,6 +96,9 @@ export default function CarDetailPage() {
               <p className="mt-3 text-muted">
                 Proposée par <span className="font-semibold text-ink">{car.owner?.nom || "une agence"}</span>
               </p>
+              <a href="#avis" className="mt-2 inline-block rounded-lg hover:underline">
+                <NoteMoyenne avis={car.avis} size="md" />
+              </a>
             </div>
 
             <dl className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-ink/10 bg-ink/10 sm:grid-cols-5">
@@ -129,6 +135,21 @@ export default function CarDetailPage() {
                 </ul>
               )}
             </div>
+
+            <section id="avis" aria-labelledby="titre-avis" className="mt-10 scroll-mt-24">
+              <h2 id="titre-avis" className="font-stretch-semi-expanded text-xl font-bold tracking-tight">
+                Avis des clients{reviewsReq.data?.nombre ? ` (${reviewsReq.data.nombre})` : ""}
+              </h2>
+              {reviewsReq.loading ? (
+                <div className="mt-4 h-24 animate-pulse rounded-2xl bg-ink/8" aria-hidden="true" />
+              ) : reviewsReq.error ? (
+                <p role="alert" className={`${messageErreur} mt-4`}>
+                  {reviewsReq.error}
+                </p>
+              ) : (
+                <ReviewList reviews={reviewsReq.data?.reviews || []} />
+              )}
+            </section>
           </article>
 
           {/* ---------- Réservation ---------- */}

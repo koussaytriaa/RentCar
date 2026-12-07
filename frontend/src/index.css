@@ -92,6 +92,29 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
+/* Lueurs : dégradés radiaux à bord doux. Même rendu qu'une tache floutée (blur-3xl),
+   sans le coût du flou sur une surface de la taille de l'écran. */
+@utility lueur-sodium {
+  background-image: radial-gradient(closest-side, color-mix(in oklab, var(--accent) 34%, transparent), transparent);
+}
+@utility lueur-mer {
+  background-image: radial-gradient(closest-side, rgb(56 189 248 / 0.18), transparent);
+}
+
+/* Sol lumineux sous une voiture détourée : ombre portée + reflet ambre. */
+@utility sol-voiture {
+  background-image:
+    radial-gradient(50% 50% at 50% 50%, rgb(0 0 0 / 0.75), transparent 70%),
+    radial-gradient(60% 50% at 50% 50%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 75%);
+}
+
+/* Rangée qui défile au doigt (vitrine sur téléphone) : barre fine et discrète. */
+@utility rangee-defilante {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink) 22%, transparent) transparent;
+  overscroll-behavior-x: contain;
+}
+
 /* Modale : <dialog> natif (focus piégé, Échap, fond inerte) avec entrée en @starting-style. */
 dialog.modal {
   opacity: 0;

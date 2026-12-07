@@ -43,17 +43,25 @@ export default function Header() {
   // Ferme le menu mobile à chaque changement de page.
   useEffect(() => basculerMenu(false), [location.pathname, basculerMenu]);
 
+  // Sur l'accueil, l'en-tête reste transparent tant que le hero (un écran de haut) est
+  // visible derrière lui, puis devient une barre de verre ; ailleurs, dès qu'on défile.
+  // setState ne relance le rendu que si la valeur change (deux fois par passage).
+  const accueil = location.pathname === "/accueil";
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    const onScroll = () => setScrolled(window.scrollY > (accueil ? window.innerHeight - 72 : 8));
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [accueil]);
 
   const links = LINKS[user?.role || "visiteur"];
   // Sur la photo du hero et les pages de connexion (toujours sombres), l'en-tête garde
   // les couleurs du thème nuit ; au-dessus du hero il est transparent.
-  const surHero = location.pathname === "/accueil" && !scrolled && !menuOuvert;
+  const surHero = accueil && !scrolled && !menuOuvert;
   const forceSombre = surHero || ["/login", "/inscription"].includes(location.pathname);
 
   // navigate() passe par une transition (React Router 7) : la déconnexion y est jointe,
@@ -76,9 +84,13 @@ export default function Header() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-40 border-b text-ink transition-[background-color,border-color] duration-300 ${
+      className={`fixed inset-x-0 top-0 z-40 border-b text-ink transition-[background-color,border-color,box-shadow] duration-300 ease-out-strong ${
         forceSombre ? "dark" : ""
-      } ${surHero ? "border-transparent bg-transparent" : "border-ink/10 bg-bg/80 backdrop-blur-xl"}`}
+      } ${
+        surHero
+          ? "border-transparent bg-transparent"
+          : "border-ink/10 bg-bg/60 shadow-[0_12px_40px_-24px_rgb(0_0_0/0.7)] backdrop-blur-xl backdrop-saturate-150"
+      }`}
     >
       <a
         href="#contenu"

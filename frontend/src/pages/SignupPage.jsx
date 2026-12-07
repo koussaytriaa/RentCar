@@ -6,7 +6,7 @@ import useAuth from "../hooks/useAuth";
 import { apiRequest } from "../lib/api";
 import { homeFor } from "../lib/constants";
 import { wrap } from "../styles";
-import authBg from "../assets/auth.webp";
+import suvBlanc from "../assets/vitrine/suv-blanc.webp";
 
 export default function SignupPage() {
   const { user, login } = useAuth();
@@ -21,7 +21,7 @@ export default function SignupPage() {
 
   return (
     <div className="dark relative min-h-svh text-ink">
-      <AnimatedBackground image={authBg} imagePosition="70% 50%" />
+      <AnimatedBackground car={suvBlanc} />
       <div className={`${wrap} flex min-h-svh items-center pt-24 pb-16`}>
         <div className="w-full max-w-xl">
           <h1 className="font-stretch-expanded text-4xl font-extrabold tracking-tight sm:text-5xl">Créer un compte</h1>

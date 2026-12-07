@@ -96,7 +96,8 @@ export default function AgencyCarsPage() {
           </p>
         )}
 
-        <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
+        {/* grid-cols-1 = minmax(0, 1fr) : un titre long (tronqué) n'élargit pas la page sur téléphone. */}
+        <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
           {/* ---------- Formulaire ---------- */}
           <section ref={formRef} aria-labelledby="titre-formulaire" className="scroll-mt-24 lg:sticky lg:top-24">
             <Card className="p-6 sm:p-7">
@@ -112,6 +113,7 @@ export default function AgencyCarsPage() {
                   car={editing}
                   options={optionsData?.options}
                   onSubmit={handleSubmit}
+                  onUpload={(photos) => apiRequest("/uploads/cars", { method: "POST", body: photos })}
                   onCancel={() => setEditingId(null)}
                 />
               </div>
@@ -155,7 +157,7 @@ export default function AgencyCarsPage() {
                       key={car._id}
                       className={`flex gap-4 p-4 transition-colors ${actif ? "border-accent/60" : ""}`}
                     >
-                      <div className="aspect-[3/2] w-28 shrink-0 overflow-hidden rounded-xl bg-ink/5 sm:w-36">
+                      <div className="aspect-[3/2] w-28 shrink-0 self-start overflow-hidden rounded-xl bg-ink/5 sm:w-36">
                         {image ? (
                           <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
                         ) : (

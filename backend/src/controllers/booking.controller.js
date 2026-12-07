@@ -1,6 +1,7 @@
 import Booking, { ACTIVE_STATUTS } from "../models/Booking.js";
 import Car from "../models/Car.js";
 import { isValidId, parseDay, today, daysBetween } from "../utils/validate.js";
+import { filtreCatalogue } from "../utils/catalogue.js";
 
 const MAX_JOURS = 90;
 const CAR_FIELDS = "marque modele images ville prixParJour carburant boite";
@@ -26,7 +27,8 @@ export const createBooking = async (req, res) => {
     const { error, debut, fin, jours } = validateBookingInput(req.body);
     if (error) return res.status(400).json({ message: error });
 
-    const car = await Car.findOne({ _id: req.body.car, statut: "approuvee" });
+    // Seulement une voiture du catalogue : approuvée, et agence non suspendue.
+    const car = await Car.findOne({ _id: req.body.car, ...(await filtreCatalogue()) });
     if (!car) return res.status(404).json({ message: "Voiture introuvable." });
 
     // Chevauchement : début < fin existante ET fin > début existant.

@@ -31,10 +31,14 @@ export function today() {
 // Nombre de jours de location : du 10 au 12 = 2 jours.
 export const daysBetween = (start, end) => Math.round((end - start) / DAY_MS);
 
-// URL d'image acceptée : http(s) absolue, ou chemin servi par le frontend ("/cars/x.webp").
+// Photo téléversée par une agence : nom aléatoire généré par le serveur (utils/uploads.js).
+export const PHOTO_TELEVERSEE = /^\/uploads\/cars\/[a-f0-9]{32}\.(?:jpg|png|webp)$/;
+
+// Image acceptée : photo téléversée, photo du catalogue livrée avec le site
+// ("/cars/x.webp", servie par le frontend), ou URL http(s) absolue.
 export function isImageUrl(value) {
   if (typeof value !== "string" || value.length > 500) return false;
-  // Chemin relatif : seulement une photo du catalogue livrée avec le site (/cars/<nom>.webp).
+  if (PHOTO_TELEVERSEE.test(value)) return true;
   if (/^\/cars\/[\w-]+\.webp$/.test(value)) return true;
   try {
     const url = new URL(value);

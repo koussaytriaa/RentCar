@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CalendarCheck, CarFront, ClipboardCheck, MessageSquareWarning, Users } from "lucide-react";
+import { CalendarCheck, CarFront, ClipboardCheck, MessageSquareWarning, Trash2, Users } from "lucide-react";
 import AnimatedBackground from "../components/layout/AnimatedBackground";
 import ReplyForm from "../components/forms/ReplyForm";
 import RevenueChart from "../components/RevenueChart";
@@ -8,20 +8,31 @@ import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Chips from "../components/ui/Chips";
+import Modal from "../components/ui/Modal";
+import Stars from "../components/ui/Stars";
 import useFetch from "../hooks/useFetch";
-import { apiRequest } from "../lib/api";
+import { apiRequest, deleteReview } from "../lib/api";
 import { ROLE_LABELS } from "../lib/constants";
 import { firstCarImage } from "../lib/images";
 import { formatDate, formatNombre, formatPeriode, formatPrix, pluriel } from "../lib/format";
 import { messageErreur, messageSucces, titrePage, titreSection, wrap } from "../styles";
-import dashboardBg from "../assets/dashboard.webp";
+import dashboardBg from "../assets/dashboard-nuit.webp";
 
 const ROLES = [
   { value: "tous", label: "Tous" },
   { value: "client", label: "Clients" },
   { value: "agence", label: "Agences" },
   { value: "admin", label: "Administrateurs" },
+  { value: "suspendus", label: "Suspendus" },
 ];
+
+// Ce que la suspension change, dit avant de confirmer.
+const EFFETS_SUSPENSION = {
+  client:
+    "Le client ne peut plus se connecter ni réserver. Ses demandes en attente sont annulées ; ses locations confirmées sont conservées.",
+  agence:
+    "L'agence ne peut plus se connecter et ses voitures disparaissent du catalogue. Les demandes en attente sur ses voitures sont refusées ; les locations confirmées sont conservées.",
+};
 
 function Chargement({ hauteur = "h-28", lignes = 3 }) {
   return (
@@ -71,18 +82,32 @@ export default function DashboardPage() {
   const [plainteFiltre, setPlainteFiltre] = useState("ouverte");
   const complaintsReq = useFetch(`/complaints${plainteFiltre ? `?statut=${plainteFiltre}` : ""}`);
   const usersReq = useFetch("/admin/users");
+  const reviewsReq = useFetch("/reviews");
   const [roleFiltre, setRoleFiltre] = useState("tous");
   const [pendingId, setPendingId] = useState(null);
   const [actionError, setActionError] = useState({ id: null, message: "" });
   const [msgVoitures, setMsgVoitures] = useState("");
   const [msgPlaintes, setMsgPlaintes] = useState("");
+  const [msgComptes, setMsgComptes] = useState("");
+  const [msgAvis, setMsgAvis] = useState("");
+  // Confirmations : voiture à supprimer, compte à suspendre (une seule modale ouverte à la fois).
+  const [aSupprimer, setASupprimer] = useState(null);
+  const [aSuspendre, setASuspendre] = useState(null);
+  const [avisASupprimer, setAvisASupprimer] = useState(null);
+  const [confirmation, setConfirmation] = useState({ loading: false, error: "" });
 
   const stats = statsReq.data?.stats;
+  const reviews = reviewsReq.data?.reviews || [];
   const cars = carsReq.data?.cars || [];
   const complaints = complaintsReq.data?.complaints || [];
   const users = useMemo(() => usersReq.data?.users || [], [usersReq.data]);
   const usersVisibles = useMemo(
-    () => (roleFiltre === "tous" ? users : users.filter((u) => u.role === roleFiltre)),
+    () =>
+      roleFiltre === "tous"
+        ? users
+        : roleFiltre === "suspendus"
+          ? users.filter((u) => u.suspendu)
+          : users.filter((u) => u.role === roleFiltre),
     [users, roleFiltre]
   );
 
@@ -111,6 +136,66 @@ export default function DashboardPage() {
       statsReq.reload();
     });
 
+  function ouvrirConfirmation(setter, item) {
+    setConfirmation({ loading: false, error: "" });
+    setter(item);
+  }
+
+  // Les modales gardent l'erreur affichée (409 : voiture louée) et restent ouvertes.
+  async function confirmer(action) {
+    setConfirmation({ loading: true, error: "" });
+    try {
+      await action();
+      setConfirmation({ loading: false, error: "" });
+    } catch (err) {
+      setConfirmation({ loading: false, error: err.message });
+    }
+  }
+
+  const supprimerVoiture = () =>
+    confirmer(async () => {
+      const car = aSupprimer;
+      const { demandesRefusees } = await apiRequest(`/admin/cars/${car._id}`, { method: "DELETE" });
+      carsReq.setData((d) => ({ cars: d.cars.filter((c) => c._id !== car._id) }));
+      setMsgVoitures(
+        `${car.marque} ${car.modele} supprimée.` +
+          (demandesRefusees ? ` ${pluriel(demandesRefusees, "demande en attente refusée", "demandes en attente refusées")}.` : "")
+      );
+      setASupprimer(null);
+      statsReq.reload();
+    });
+
+  // La liste des comptes et celle des voitures (agence suspendue) changent toutes deux.
+  const majCompte = (user, suspendu) =>
+    apiRequest(`/admin/users/${user._id}/suspension`, { method: "PATCH", body: { suspendu } }).then(({ user: maj, demandes }) => {
+      usersReq.setData((d) => ({ users: d.users.map((u) => (u._id === maj._id ? maj : u)) }));
+      let msg = suspendu ? `Compte de ${maj.nom} suspendu.` : `Compte de ${maj.nom} réactivé.`;
+      if (suspendu && maj.role === "agence") msg += " Ses voitures sont retirées du catalogue.";
+      if (!suspendu && maj.role === "agence") msg += " Ses voitures approuvées sont de nouveau en ligne.";
+      if (demandes)
+        msg += maj.role === "client"
+          ? ` ${pluriel(demandes, "demande en attente annulée", "demandes en attente annulées")}.`
+          : ` ${pluriel(demandes, "demande en attente refusée", "demandes en attente refusées")}.`;
+      setMsgComptes(msg);
+      statsReq.reload();
+      if (maj.role === "agence") carsReq.reload();
+    });
+
+  const supprimerAvis = () =>
+    confirmer(async () => {
+      const avis = avisASupprimer;
+      await deleteReview(avis._id);
+      reviewsReq.setData((d) => ({ reviews: d.reviews.filter((r) => r._id !== avis._id) }));
+      setMsgAvis(`Avis de ${avis.client?.nom || "ce client"} supprimé.`);
+      setAvisASupprimer(null);
+    });
+
+  const suspendreCompte = () =>
+    confirmer(async () => {
+      await majCompte(aSuspendre, true);
+      setASuspendre(null);
+    });
+
   const majPlainte = (complaint, body) =>
     apiRequest(`/complaints/${complaint._id}`, { method: "PATCH", body }).then(({ complaint: maj }) => {
       complaintsReq.setData((d) => ({ complaints: remplacer(d.complaints, maj, plainteFiltre) }));
@@ -122,6 +207,25 @@ export default function DashboardPage() {
       );
       statsReq.reload();
     });
+
+  // Accès d'un compte : badge, action (jamais sur un administrateur) et erreur éventuelle.
+  const badgeAcces = (u) => (u.suspendu ? <Badge tone="danger">Suspendu</Badge> : <Badge tone="ok">Actif</Badge>);
+  const actionCompte = (u) =>
+    u.role === "admin" ? null : u.suspendu ? (
+      <Button variant="secondary" size="sm" loading={pendingId === u._id} onClick={() => run(u._id, () => majCompte(u, false))}>
+        Réactiver
+      </Button>
+    ) : (
+      <Button variant="danger" size="sm" onClick={() => ouvrirConfirmation(setASuspendre, u)}>
+        Suspendre
+      </Button>
+    );
+  const erreurCompte = (u) =>
+    actionError.id === u._id && (
+      <p role="alert" className="mt-1 text-sm text-danger">
+        {actionError.message}
+      </p>
+    );
 
   return (
     <div className="relative">
@@ -183,7 +287,10 @@ export default function DashboardPage() {
                 <StatCard
                   label="Comptes"
                   value={formatNombre(stats.users.total)}
-                  detail={`${pluriel(stats.users.client, "client")}, ${pluriel(stats.users.agence, "agence")}`}
+                  detail={
+                    `${pluriel(stats.users.client, "client")}, ${pluriel(stats.users.agence, "agence")}` +
+                    (stats.users.suspendus ? `, ${pluriel(stats.users.suspendus, "suspendu")}` : "")
+                  }
                   icon={Users}
                   href="#comptes"
                 />
@@ -246,6 +353,7 @@ export default function DashboardPage() {
                           {car.marque} {car.modele}
                         </h3>
                         <Badge statut={car.statut} />
+                        {car.owner?.suspendu && <Badge tone="danger">Agence suspendue</Badge>}
                       </div>
                       <p className="mt-1 text-sm text-ink/80">
                         {car.owner?.nom || "Agence supprimée"}, {car.ville}, {car.annee}, {formatPrix(car.prixParJour)} par jour
@@ -274,6 +382,10 @@ export default function DashboardPage() {
                           </Button>
                         </>
                       )}
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => ouvrirConfirmation(setASupprimer, car)}>
+                        <Trash2 className="size-4" aria-hidden="true" />
+                        Supprimer
+                      </Button>
                       {actionError.id === car._id && (
                         <p role="alert" className="text-sm text-danger">
                           {actionError.message}
@@ -376,49 +488,200 @@ export default function DashboardPage() {
           )}
         </section>
 
+        {/* ---------- Avis ---------- */}
+        <section id="avis" aria-labelledby="titre-avis" className="mt-16 scroll-mt-24">
+          <h2 id="titre-avis" className={titreSection}>
+            Avis des clients{reviewsReq.data ? ` (${reviews.length})` : ""}
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Publiés sur la page de chaque voiture. Supprimez un avis injurieux ou hors sujet.
+          </p>
+
+          <Statut>{msgAvis}</Statut>
+          {reviewsReq.loading && !reviewsReq.data ? (
+            <Chargement hauteur="h-24" lignes={2} />
+          ) : reviewsReq.error ? (
+            <Erreur message={reviewsReq.error} onRetry={reviewsReq.reload} />
+          ) : reviews.length === 0 ? (
+            <Vide>Aucun avis pour l'instant.</Vide>
+          ) : (
+            <ul className="mt-5 grid gap-4 lg:grid-cols-2">
+              {reviews.map((r) => (
+                <Card as="li" key={r._id} className="flex flex-col p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold">{r.client?.nom || "Client supprimé"}</p>
+                      <p className="text-sm text-muted">
+                        {r.car ? `${r.car.marque} ${r.car.modele}` : "Voiture supprimée"}, le {formatDate(r.createdAt)}
+                      </p>
+                    </div>
+                    <Stars note={r.note} />
+                  </div>
+                  {r.commentaire ? (
+                    <p className="mt-3 flex-1 leading-relaxed text-ink/90">{r.commentaire}</p>
+                  ) : (
+                    <p className="mt-3 flex-1 text-sm text-muted">Note sans commentaire.</p>
+                  )}
+                  <div className="mt-4">
+                    <Button variant="ghost" size="sm" className="-ml-3" onClick={() => ouvrirConfirmation(setAvisASupprimer, r)}>
+                      <Trash2 className="size-4" aria-hidden="true" />
+                      Supprimer l'avis
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* ---------- Comptes ---------- */}
         <section id="comptes" aria-labelledby="titre-comptes" className="mt-16 scroll-mt-24">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <h2 id="titre-comptes" className={titreSection}>
               Comptes ({usersVisibles.length})
             </h2>
-            <Chips label="Filtrer les comptes par rôle" value={roleFiltre} onChange={setRoleFiltre} options={ROLES} />
+            <Chips
+              label="Filtrer les comptes"
+              value={roleFiltre}
+              onChange={(v) => {
+                setRoleFiltre(v);
+                setMsgComptes("");
+              }}
+              options={ROLES}
+            />
           </div>
+
+          <Statut>{msgComptes}</Statut>
 
           {usersReq.loading && !usersReq.data ? (
             <Chargement hauteur="h-12" lignes={5} />
           ) : usersReq.error ? (
             <Erreur message={usersReq.error} onRetry={usersReq.reload} />
           ) : usersVisibles.length === 0 ? (
-            <Vide>Aucun compte pour ce rôle.</Vide>
+            <Vide>{roleFiltre === "suspendus" ? "Aucun compte suspendu." : "Aucun compte pour ce rôle."}</Vide>
           ) : (
-            <Card className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-ink/10 text-muted">
-                    <th scope="col" className="px-5 py-3 font-medium">Nom</th>
-                    <th scope="col" className="px-5 py-3 font-medium">E-mail</th>
-                    <th scope="col" className="px-5 py-3 font-medium">Rôle</th>
-                    <th scope="col" className="px-5 py-3 font-medium">Téléphone</th>
-                    <th scope="col" className="px-5 py-3 text-right font-medium">Inscription</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersVisibles.map((u) => (
-                    <tr key={u._id} className="border-b border-ink/5 last:border-0 hover:bg-ink/3">
-                      <td className="px-5 py-3 font-medium">{u.nom}</td>
-                      <td className="px-5 py-3 text-ink/80">{u.email}</td>
-                      <td className="px-5 py-3">{ROLE_LABELS[u.role]}</td>
-                      <td className="px-5 py-3 text-ink/80 tabular-nums">{u.telephone || "Non renseigné"}</td>
-                      <td className="px-5 py-3 text-right text-ink/80 tabular-nums">{formatDate(u.createdAt)}</td>
+            <>
+              {/* Téléphone et tablette : une carte par compte, l'action reste visible sans défilement horizontal. */}
+              <ul className="mt-5 space-y-3 lg:hidden">
+                {usersVisibles.map((u) => (
+                  <Card as="li" key={u._id} className="p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{u.nom}</p>
+                        <p className="truncate text-sm text-ink/80">{u.email}</p>
+                      </div>
+                      {badgeAcces(u)}
+                    </div>
+                    <p className="mt-2 text-sm text-muted">
+                      {ROLE_LABELS[u.role]} depuis le {formatDate(u.createdAt)}
+                      {u.telephone && <span className="tabular-nums">, {u.telephone}</span>}
+                    </p>
+                    {u.role !== "admin" && <div className="mt-3">{actionCompte(u)}</div>}
+                    {erreurCompte(u)}
+                  </Card>
+                ))}
+              </ul>
+
+              <Card className="mt-5 hidden lg:block">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-ink/10 text-muted">
+                      <th scope="col" className="px-5 py-3 font-medium">Nom</th>
+                      <th scope="col" className="px-5 py-3 font-medium">E-mail</th>
+                      <th scope="col" className="px-5 py-3 font-medium">Rôle</th>
+                      <th scope="col" className="px-5 py-3 font-medium">Téléphone</th>
+                      <th scope="col" className="px-5 py-3 font-medium">Inscription</th>
+                      <th scope="col" className="px-5 py-3 font-medium">Accès</th>
+                      <th scope="col" className="px-5 py-3">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
+                  </thead>
+                  <tbody>
+                    {usersVisibles.map((u) => (
+                      <tr key={u._id} className="border-b border-ink/5 last:border-0 hover:bg-ink/3">
+                        <td className="px-5 py-3 font-medium">{u.nom}</td>
+                        <td className="px-5 py-3 text-ink/80">{u.email}</td>
+                        <td className="px-5 py-3">{ROLE_LABELS[u.role]}</td>
+                        <td className="px-5 py-3 text-ink/80 tabular-nums">{u.telephone || "Non renseigné"}</td>
+                        <td className="px-5 py-3 text-ink/80 tabular-nums">{formatDate(u.createdAt)}</td>
+                        <td className="px-5 py-3">{badgeAcces(u)}</td>
+                        <td className="px-5 py-2 text-right">
+                          {actionCompte(u)}
+                          {erreurCompte(u)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Card>
+            </>
           )}
         </section>
       </div>
+
+      <Modal
+        open={Boolean(aSupprimer)}
+        onClose={() => setASupprimer(null)}
+        title="Supprimer cette voiture ?"
+        description={aSupprimer ? `${aSupprimer.marque} ${aSupprimer.modele}, ${aSupprimer.owner?.nom || "agence supprimée"}` : undefined}
+      >
+        <p className="text-ink/85">
+          La suppression est définitive. Les demandes en attente sont refusées ; les locations passées restent dans
+          l'historique des clients. Une voiture louée en ce moment ou bientôt ne peut pas être supprimée : retirez-la
+          plutôt du catalogue.
+        </p>
+        {confirmation.error && <p role="alert" className={`${messageErreur} mt-4`}>{confirmation.error}</p>}
+        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button variant="ghost" onClick={() => setASupprimer(null)}>
+            Garder la voiture
+          </Button>
+          <Button variant="danger" loading={confirmation.loading} onClick={supprimerVoiture}>
+            Supprimer la voiture
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(avisASupprimer)}
+        onClose={() => setAvisASupprimer(null)}
+        title="Supprimer cet avis ?"
+        description={
+          avisASupprimer
+            ? `${avisASupprimer.client?.nom || "Client supprimé"}, ${avisASupprimer.car ? `${avisASupprimer.car.marque} ${avisASupprimer.car.modele}` : "voiture supprimée"}`
+            : undefined
+        }
+      >
+        <p className="text-ink/85">L'avis disparaît de la page de la voiture et la note moyenne est recalculée. Cette action est définitive.</p>
+        {confirmation.error && <p role="alert" className={`${messageErreur} mt-4`}>{confirmation.error}</p>}
+        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button variant="ghost" onClick={() => setAvisASupprimer(null)}>
+            Garder l'avis
+          </Button>
+          <Button variant="danger" loading={confirmation.loading} onClick={supprimerAvis}>
+            Supprimer l'avis
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(aSuspendre)}
+        onClose={() => setASuspendre(null)}
+        title={aSuspendre ? `Suspendre ${aSuspendre.nom} ?` : ""}
+        description={aSuspendre ? `${ROLE_LABELS[aSuspendre.role]}, ${aSuspendre.email}` : undefined}
+      >
+        <p className="text-ink/85">{aSuspendre && EFFETS_SUSPENSION[aSuspendre.role]}</p>
+        <p className="mt-3 text-sm text-muted">Vous pourrez réactiver le compte à tout moment depuis cette liste.</p>
+        {confirmation.error && <p role="alert" className={`${messageErreur} mt-4`}>{confirmation.error}</p>}
+        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button variant="ghost" onClick={() => setASuspendre(null)}>
+            Annuler
+          </Button>
+          <Button variant="danger" loading={confirmation.loading} onClick={suspendreCompte}>
+            Suspendre le compte
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { CarFront, Cog, Fuel, MapPin, Users } from "lucide-react";
+import { NoteMoyenne } from "./ui/Stars";
 import { firstCarImage } from "../lib/images";
 import { formatNombre } from "../lib/format";
 
@@ -49,6 +50,8 @@ export default function CarCard({ car, search = "" }) {
             <span className="block text-xs text-muted">par jour</span>
           </p>
         </div>
+
+        <NoteMoyenne avis={car.avis} className="mt-2" />
 
         <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-ink/75">
           <li className="inline-flex items-center gap-1.5">

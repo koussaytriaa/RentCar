@@ -80,6 +80,9 @@ export const login = async (req, res) => {
     const ok = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
     if (!user || !ok)
       return res.status(401).json({ message: "E-mail ou mot de passe incorrect." });
+    // Vérifié après le mot de passe : sans lui, on n'apprend pas qu'un compte est suspendu.
+    if (user.suspendu)
+      return res.status(403).json({ message: "Ce compte est suspendu. Contactez l'administrateur de RentCar." });
 
     res.json({ token: makeToken(user), user: publicUser(user) });
   } catch (err) {
