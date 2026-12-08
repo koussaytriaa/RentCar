@@ -39,6 +39,7 @@ copy .env.example .env
 | `CLOUDINARY_URL` | vide | Facultatif. `cloudinary://<api_key>:<api_secret>@<cloud_name>` : photos des voitures sur Cloudinary au lieu du dossier local |
 | `UPLOADS_DIR` | *(facultatif)* | Photos publiques (voitures, avatars) ; `backend/uploads` par défaut |
 | `PRIVATE_UPLOADS_DIR` | *(facultatif)* | Pièces d'identité, **jamais servies publiquement** ; `backend/private-uploads` par défaut |
+| `PUBLIC_API_URL` | *(facultatif)* `http://192.168.1.20:5000` | Adresse de l'API mise dans le QR code des reçus. Par défaut : l'adresse du PC sur le réseau local (Wi-Fi), pour qu'un téléphone sur le même réseau puisse l'ouvrir |
 
 Générer un secret : `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 
@@ -87,7 +88,7 @@ Les numéros de téléphone (+216 00 …) et de CIN (000003xx) du jeu de donnée
 
 ## Tests
 
-`backend/scripts/smoke-test.js` vérifie 103 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
+`backend/scripts/smoke-test.js` vérifie 106 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF et son QR code de vérification, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
 
 ```bash
 # terminal 1 : une API sur une base de test
@@ -139,7 +140,8 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | POST | `/bookings` | client au profil complet | Réservation (403 `PROFIL_INCOMPLET` sinon) |
 | GET | `/bookings/mine` | client | Ses réservations (filtre `statut`, recherche) |
 | GET | `/bookings/:id` | client, agence ou admin concernés | Détail + chronologie, avis et réclamations liés |
-| GET | `/bookings/:id/receipt` | client ou agence, réservation confirmée | Reçu PDF (n° de reçu, détail du prix, QR code) |
+| GET | `/bookings/:id/receipt` | client ou agence, réservation confirmée | Reçu PDF (n° de reçu, détail du prix, QR code de vérification) |
+| GET | `/recus/verifier/:numero?c=<signature>` | public (ouvert par le QR code) | Page HTML « Reçu authentique », « Reçu plus valable » ou « Reçu non reconnu ». La signature (HMAC avec `JWT_SECRET`) empêche de fabriquer un faux QR ; le détail affiché vient de la base |
 | PATCH | `/bookings/:id/annuler` | client propriétaire | Annulation avant le départ |
 | GET | `/bookings/agence` | agence | Réservations reçues (CIN du client masqué : `12****78`) |
 | GET | `/bookings/agence/calendrier?mois=AAAA-MM` | agence | Réservations du mois par voiture |

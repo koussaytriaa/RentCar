@@ -2,6 +2,7 @@ import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import { daysBetween, today } from "./validate.js";
 import { masquerCin } from "./cin.js";
+import { lienVerification } from "./verification.js";
 
 // Fabrication des documents téléchargeables : reçu PDF, export PDF et export CSV.
 // Les contrôleurs vérifient les droits, puis appellent ces fonctions avec `res`.
@@ -71,18 +72,9 @@ export async function envoyerRecu(res, booking) {
   const client = booking.client || {};
   const prixJour = jours > 0 ? booking.prixTotal / jours : car.prixParJour || 0;
 
-  // QR code : résumé du reçu, lisible hors ligne par n'importe quel téléphone.
-  const qr = await QRCode.toBuffer(
-    [
-      `RentCar - Reçu ${booking.numeroRecu}`,
-      `Client : ${client.nom || "-"}`,
-      `Voiture : ${car.marque || ""} ${car.modele || ""}`,
-      `Du ${jourCourt(booking.dateDebut)} au ${jourCourt(booking.dateFin)} (${jours} j)`,
-      `Total : ${prix(booking.prixTotal)}`,
-      `Statut : ${STATUTS[booking.statut]}`,
-    ].join("\n"),
-    { margin: 1, width: 240, errorCorrectionLevel: "M" }
-  );
+  // QR code : lien signé vers la page de vérification de l'API. Le téléphone ouvre le
+  // navigateur, qui affiche « Reçu authentique » avec les données de la base.
+  const qr = await QRCode.toBuffer(lienVerification(booking.numeroRecu), { margin: 1, width: 240, errorCorrectionLevel: "M" });
 
   // En-tête
   logo(doc, 50, 45);
@@ -133,7 +125,7 @@ export async function envoyerRecu(res, booking) {
   doc.image(qr, 50, y, { width: 110 });
   doc.font("Helvetica-Bold").fontSize(11).fillColor(NUIT).text("Présentez ce reçu à l'agence", 180, y + 18);
   doc.font("Helvetica").fontSize(10).fillColor(GRIS).text(
-    "Le QR code reprend le numéro du reçu, le client, la voiture, les dates et le montant. " +
+    "Scannez le QR code pour vérifier que ce reçu est authentique et toujours valable. " +
       "Munissez-vous de votre carte d'identité et de votre permis de conduire le jour du retrait.",
     180, y + 36, { width: 365 }
   );

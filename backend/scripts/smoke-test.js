@@ -4,7 +4,9 @@
 //   1. MONGO_URI=.../rentcarDB_test npm run seed
 //   2. démarrer l'API sur cette base
 //   3. API_URL=http://localhost:5055/api npm run test:api
+import "dotenv/config"; // JWT_SECRET : le même que l'API, pour fabriquer le lien du QR code
 import { identiconPng } from "./avatar.js";
+import { lienVerification } from "../src/utils/verification.js";
 
 const API = process.env.API_URL || "http://localhost:5000/api";
 const ORIGINE = API.replace(/\/api\/?$/, "");
@@ -143,6 +145,20 @@ async function main() {
   );
   f = await api(`/bookings/${resa._id}/receipt`, { token: karim.token, brut: true });
   verifier(f.status === 404, "reçu d'un autre client → 404");
+
+  // QR code du reçu : lien signé vers une page publique de vérification.
+  const numero = (await api(`/bookings/${resa._id}`, { token: sami.token })).data.booking.numeroRecu;
+  const lien = new URL(lienVerification(numero));
+  const page = async (chemin) => {
+    const x = await fetch(ORIGINE + chemin);
+    return { status: x.status, titre: (await x.text()).match(/<h1>(.*?)<\/h1>/)?.[1] };
+  };
+  let v = await page(lien.pathname + lien.search);
+  verifier(v.status === 200 && v.titre === "Reçu authentique", "QR du reçu : lien signé → « Reçu authentique »", `${v.status} ${v.titre}`);
+  v = await page(`${lien.pathname}?c=AAAAAAAAAAAAAAAA`);
+  verifier(v.status === 404 && v.titre === "Reçu non reconnu", "QR falsifié (mauvaise signature) → « Reçu non reconnu »");
+  v = await page(`/api/recus/verifier/RC-20260101-ABCDEF${lien.search}`);
+  verifier(v.status === 404 && v.titre === "Reçu non reconnu", "autre numéro avec la même signature → « Reçu non reconnu »");
 
   console.log("\nDemande de correction par l'agence");
   r = await api(`/bookings/${resa._id}/correction`, { token: atlas.token, method: "POST", body: { message: "Permis de conduire illisible." } });

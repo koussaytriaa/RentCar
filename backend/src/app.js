@@ -14,6 +14,7 @@ import userRoutes from "./routes/user.routes.js";
 import favoriteRoutes from "./routes/favorite.routes.js";
 import notificationRoutes from "./routes/notification.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
+import verificationRoutes from "./routes/verification.routes.js";
 import { UPLOADS_DIR } from "./utils/uploads.js";
 import { notFound, errorHandler } from "./middleware/error.js";
 
@@ -48,6 +49,15 @@ const uploadLimiter = rateLimit({
   message: { message: "Trop d'envois de photos. Réessayez dans quelques minutes." },
 });
 
+// 60 vérifications de reçu (QR code) par IP toutes les 15 minutes : la page est publique.
+const verificationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: "Trop de vérifications. Réessayez dans quelques minutes.",
+});
+
 app.get("/", (req, res) => res.json({ message: "API RentCar opérationnelle" }));
 
 // Photos téléversées par les agences, en lecture seule. Le Content-Type vient de
@@ -73,6 +83,7 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/uploads", uploadLimiter, uploadRoutes);
+app.use("/api/recus", verificationLimiter, verificationRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
