@@ -10,6 +10,8 @@ import {
   uploadPiece,
   getPiece,
   verifyUser,
+  requestCorrection,
+  markCorrectionDone,
 } from "../controllers/user.controller.js";
 
 const router = express.Router();
@@ -41,11 +43,13 @@ router.put("/me/password", motDePasseLimiter, updatePassword);
 router.post("/me/photo", envoiLimiter, uploadAvatar);
 router.delete("/me/photo", deleteAvatar);
 router.post("/me/piece", envoiLimiter, uploadPiece);
+router.post("/me/correction-faite", markCorrectionDone);
 
 // Pièce d'identité : le titulaire ou un admin (vérifié dans le contrôleur).
 router.get("/:id/piece", getPiece);
 
 // Admin : badge « vérifié ».
 router.put("/:id/verify", adminOnly, verifyUser);
+router.post("/:id/correction", adminOnly, requestCorrection);
 
 export default router;

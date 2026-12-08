@@ -114,8 +114,10 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | PUT | `/users/me/password` | connecté | `{ currentPassword, newPassword }`, vérifie le mot de passe actuel |
 | POST / DELETE | `/users/me/photo` | connecté | Photo de profil (multipart, champ `photo`, 3 Mo) |
 | POST | `/users/me/piece` | connecté | Photo de la pièce d'identité ou du permis (champ `piece`, 5 Mo), stockée dans le dossier privé |
+| POST | `/users/me/correction-faite` | connecté | L'utilisateur indique avoir fait la correction : bannière retirée, admins notifiés |
 | GET | `/users/:id/piece` | propriétaire ou admin | Lecture de la pièce (jamais mise en cache) |
-| PUT | `/users/:id/verify` | admin | `{ verified }` : badge « vérifié » (profil complet exigé) |
+| PUT | `/users/:id/verify` | admin | `{ verified }` : badge « vérifié » (profil complet exigé) ; l'utilisateur est notifié dans les deux cas |
+| POST | `/users/:id/correction` | admin | `{ message }` : demande de correction, notifiée et affichée en bannière chez l'utilisateur |
 
 ### Catalogue et voitures
 

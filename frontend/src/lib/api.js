@@ -9,7 +9,7 @@ export const SESSION_EXPIRED_EVENT = "rentcar:session-expiree";
 export const fichierUrl = (chemin) => new URL(chemin, API_URL).href;
 
 // Requête avec le token ; renvoie la réponse brute (fetch) ou lève une erreur en français.
-async function envoyer(path, { method = "GET", body } = {}) {
+async function envoyer(path, { method = "GET", body, headers } = {}) {
   const token = localStorage.getItem("token");
   const formulaire = body instanceof FormData;
 
@@ -18,6 +18,7 @@ async function envoyer(path, { method = "GET", body } = {}) {
     res = await fetch(API_URL + path, {
       method,
       headers: {
+        ...headers,
         ...(body && !formulaire && { "Content-Type": "application/json" }),
         ...(token && { Authorization: `Bearer ${token}` }),
       },
@@ -60,11 +61,13 @@ export function avecParams(path, params = {}) {
 
 // Télécharge un fichier qui demande le token (reçu PDF, export CSV/PDF).
 // Un simple <a href> n'enverrait pas l'en-tête Authorization.
+// On demande le fichier en JSON (contenu en base64) : les gestionnaires de téléchargement
+// (IDM, FDM…) interceptent les réponses PDF/CSV et feraient échouer la requête.
 export async function telecharger(path, nomParDefaut) {
-  const res = await envoyer(path);
-  const blob = await res.blob();
-  const nom = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || nomParDefaut;
-  const url = URL.createObjectURL(blob);
+  const res = await envoyer(path, { headers: { Accept: "application/json" } });
+  const { nom = nomParDefaut, type, contenu } = await res.json();
+  const octets = Uint8Array.from(atob(contenu), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([octets], { type }));
   const lien = document.createElement("a");
   lien.href = url;
   lien.download = nom;

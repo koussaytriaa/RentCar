@@ -30,12 +30,33 @@ function logo(doc, x, y, taille = 40) {
   doc.fillColor(NUIT).font("Helvetica-Bold").fontSize(20).text("RentCar", x + taille + 10, y + taille / 2 - 11);
 }
 
-function envoyerPdf(res, doc, nomFichier) {
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader("Content-Disposition", `attachment; filename="${nomFichier}"`);
+// Envoie un fichier. Deux formes :
+//  - le site (en-tête "Accept: application/json") reçoit { nom, type, contenu } avec le contenu en base64.
+//    Les gestionnaires de téléchargement (IDM, FDM…) interceptent les réponses PDF/CSV même
+//    demandées par fetch, ce qui coupe la requête dans le navigateur ; une réponse JSON, ils la laissent passer.
+//  - les autres clients (curl, test) reçoivent le fichier brut, comme un téléchargement classique.
+function envoyerFichier(res, contenu, type, nomFichier) {
   res.setHeader("Cache-Control", "no-store, private");
-  doc.pipe(res);
-  doc.end();
+  if (res.req.get("Accept") === "application/json")
+    return res.json({ nom: nomFichier, type, contenu: Buffer.from(contenu).toString("base64") });
+  res.setHeader("Content-Type", type);
+  res.setHeader("Content-Disposition", `attachment; filename="${nomFichier}"`);
+  res.send(contenu);
+}
+
+// Termine le PDF et récupère ses octets en mémoire (quelques dizaines de Ko).
+function finirPdf(doc) {
+  return new Promise((resolve, reject) => {
+    const morceaux = [];
+    doc.on("data", (m) => morceaux.push(m));
+    doc.on("end", () => resolve(Buffer.concat(morceaux)));
+    doc.on("error", reject);
+    doc.end();
+  });
+}
+
+async function envoyerPdf(res, doc, nomFichier) {
+  envoyerFichier(res, await finirPdf(doc), "application/pdf", nomFichier);
 }
 
 // ---------- Reçu de réservation ----------
@@ -119,7 +140,7 @@ export async function envoyerRecu(res, booking) {
   doc.font("Helvetica").fontSize(8).fillColor(GRIS)
     .text("RentCar - Plateforme de location de voitures en Tunisie. Document généré automatiquement.", 50, 780, { width: 495, align: "center" });
 
-  envoyerPdf(res, doc, `recu-${booking.numeroRecu}.pdf`);
+  await envoyerPdf(res, doc, `recu-${booking.numeroRecu}.pdf`);
 }
 
 // ---------- Exports de réservations ----------
@@ -150,14 +171,11 @@ export function envoyerCsv(res, bookings, nomFichier) {
   };
   const lignes = [COLONNES.map(([titre]) => titre), ...bookings.map((b) => COLONNES.map(([, f]) => f(b)))];
   const csv = "﻿" + lignes.map((l) => l.map(cellule).join(";")).join("\r\n");
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="${nomFichier}"`);
-  res.setHeader("Cache-Control", "no-store, private");
-  res.send(csv);
+  envoyerFichier(res, csv, "text/csv; charset=utf-8", nomFichier);
 }
 
 // PDF paysage : tableau des réservations, réparti sur plusieurs pages si besoin.
-export function envoyerExportPdf(res, bookings, { titre, sousTitre, nomFichier }) {
+export async function envoyerExportPdf(res, bookings, { titre, sousTitre, nomFichier }) {
   const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, info: { Title: titre, Author: "RentCar" } });
   const largeurs = [122, 58, 112, 0, 128, 66, 58, 58, 38, 62, 68]; // 0 = colonne e-mail omise dans le PDF (total 770)
   const cols = COLONNES.map((c, i) => [...c, largeurs[i]]).filter((c) => c[2] > 0);
@@ -201,5 +219,5 @@ export function envoyerExportPdf(res, bookings, { titre, sousTitre, nomFichier }
   doc.font("Helvetica-Bold").fontSize(10).fillColor(NUIT)
     .text(`${bookings.length} réservation(s) - chiffre d'affaires confirmé : ${prix(total)}`, 36, Math.min(y + 14, 560));
 
-  envoyerPdf(res, doc, nomFichier);
+  await envoyerPdf(res, doc, nomFichier);
 }

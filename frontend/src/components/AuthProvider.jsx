@@ -23,6 +23,7 @@ const resume = (u) => ({
   photo: u.photo,
   profileComplete: u.profileComplete,
   verified: u.verified,
+  correction: u.correction || null, // demande de correction de l'admin (bannière)
 });
 
 export default function AuthProvider({ children }) {
@@ -50,18 +51,20 @@ export default function AuthProvider({ children }) {
     setUser(resume(u));
   }, []);
 
-  // Au chargement : relit le profil (le badge « vérifié » a pu être posé entre-temps).
+  // Relit le profil : le badge « vérifié » ou une demande de correction a pu arriver entre-temps.
+  const relireProfil = useCallback(
+    () =>
+      apiRequest("/users/me")
+        .then(({ user: u }) => hasSession() && updateUser(u))
+        .catch(() => {}), // 401 : déjà géré par apiRequest (déconnexion)
+    [updateUser]
+  );
+
+  // Au chargement de l'application.
   const connecte = Boolean(user);
   useEffect(() => {
-    if (!connecte) return;
-    let active = true;
-    apiRequest("/users/me")
-      .then(({ user: u }) => active && updateUser(u))
-      .catch(() => {}); // 401 : déjà géré par apiRequest (déconnexion)
-    return () => {
-      active = false;
-    };
-  }, [connecte, updateUser]);
+    if (connecte) relireProfil();
+  }, [connecte, relireProfil]);
 
   // L'unique façon de se déconnecter dans l'application.
   const logout = useCallback(() => {
@@ -69,6 +72,9 @@ export default function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, login, logout, updateUser }), [user, login, logout, updateUser]);
+  const value = useMemo(
+    () => ({ user, login, logout, updateUser, relireProfil }),
+    [user, login, logout, updateUser, relireProfil]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

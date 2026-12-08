@@ -133,6 +133,14 @@ async function main() {
   verifier(f.status === 200 && f.buffer.subarray(0, 4).toString() === "%PDF", "reçu PDF téléchargé par le client");
   f = await api(`/bookings/${resa._id}/receipt`, { token: atlas.token, brut: true });
   verifier(f.status === 200, "reçu PDF téléchargé par l'agence");
+  // Le site demande le fichier en JSON (base64) pour échapper aux gestionnaires de téléchargement.
+  const enJson = await fetch(`${API}/bookings/${resa._id}/receipt`, {
+    headers: { Authorization: `Bearer ${sami.token}`, Accept: "application/json" },
+  }).then((x) => x.json());
+  verifier(
+    enJson.type === "application/pdf" && /^recu-RC-/.test(enJson.nom) && Buffer.from(enJson.contenu, "base64").subarray(0, 4).toString() === "%PDF",
+    "reçu en JSON (base64) pour le site"
+  );
   f = await api(`/bookings/${resa._id}/receipt`, { token: karim.token, brut: true });
   verifier(f.status === 404, "reçu d'un autre client → 404");
 
@@ -196,6 +204,27 @@ async function main() {
   verifier(r.status === 200 && r.data.user.verified === true, "badge « vérifié » posé par l'admin");
   r = await api(`/users/${samiId}/verify`, { token: karim.token, method: "PUT", body: { verified: true } });
   verifier(r.status === 403, "un client ne peut pas vérifier → 403");
+  r = await api(`/users/${samiId}/correction`, { token: admin.token, method: "POST", body: { message: "Photo de la pièce illisible." } });
+  verifier(r.status === 200, "l'admin demande une correction");
+  r = await api(`/users/${samiId}/correction`, { token: admin.token, method: "POST", body: { message: "ok" } });
+  verifier(r.status === 400, "message de correction trop court → 400");
+  r = await api(`/users/${samiId}/correction`, { token: karim.token, method: "POST", body: { message: "Message de test" } });
+  verifier(r.status === 403, "un client ne peut pas demander de correction → 403");
+  await api(`/users/${samiId}/verify`, { token: admin.token, method: "PUT", body: { verified: false } });
+  r = await api("/notifications?lu=false", { token: sami.token });
+  verifier(r.data.notifications.some((n) => n.titre === "Votre profil doit être corrigé" && /illisible/.test(n.message)), "l'utilisateur reçoit la demande de correction");
+  verifier(r.data.notifications.some((n) => n.titre === "Vérification retirée"), "l'utilisateur est prévenu du retrait du badge");
+  r = await api("/users/me", { token: sami.token });
+  verifier(/illisible/.test(r.data.user.correction?.message), "la demande reste sur le profil (bannière)");
+  r = await api("/admin/users?etat=correction", { token: admin.token });
+  verifier(r.data.users.some((u) => u._id === samiId), "filtre admin « Correction demandée »");
+  r = await api("/users/me/correction-faite", { token: sami.token, method: "POST" });
+  verifier(r.status === 200 && r.data.user.correction === null, "l'utilisateur indique avoir corrigé → demande effacée");
+  r = await api("/users/me/correction-faite", { token: sami.token, method: "POST" });
+  verifier(r.status === 400, "rien à corriger → 400");
+  r = await api("/notifications?lu=false", { token: admin.token });
+  verifier(r.data.notifications.some((n) => n.titre === "Profil corrigé"), "l'admin est prévenu de la correction");
+  await api(`/users/${samiId}/verify`, { token: admin.token, method: "PUT", body: { verified: true } });
   const inscrit = await api("/auth/signup", { method: "POST", body: { nom: "Compte Jetable", email: `jetable${Date.now()}@rentcar.test`, password: "Jetable123!" } });
   r = await api(`/admin/users/${inscrit.data.user.id}`, { token: admin.token, method: "DELETE" });
   verifier(r.status === 200, "suppression d'un compte sans location en cours");

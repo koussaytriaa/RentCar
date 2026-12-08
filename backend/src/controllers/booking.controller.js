@@ -420,7 +420,7 @@ export const exportBookings = async (req, res) => {
 
     if (format === "csv") return envoyerCsv(res, bookings, nomFichier);
     const moi = await User.findById(req.user.id).select("nom");
-    envoyerExportPdf(res, bookings, {
+    await envoyerExportPdf(res, bookings, {
       titre: agence ? `Réservations - ${moi?.nom || "Agence"}` : "Réservations - toutes les agences",
       sousTitre: `Exporté le ${jour(new Date())}${parStatut.statut ? ` - statut : ${STATUT_LIBELLES[parStatut.statut]}` : ""}`,
       nomFichier,

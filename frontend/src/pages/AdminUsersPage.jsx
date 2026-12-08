@@ -1,12 +1,13 @@
 import { useState } from "react";
 import toast from "react-hot-toast";
-import { BadgeCheck, Ban, Eye, IdCard, RotateCcw, Search, Trash2, Users } from "lucide-react";
+import { BadgeCheck, Ban, Eye, IdCard, MessageSquareWarning, RotateCcw, Search, Trash2, Users } from "lucide-react";
 import PageHeader from "../components/ui/PageHeader";
 import Button from "../components/ui/Button";
 import Badge from "../components/ui/Badge";
 import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
+import Input from "../components/ui/Input";
 import ActionIcone from "../components/ui/ActionIcone";
 import Avatar, { VerifiedBadge } from "../components/ui/Avatar";
 import { RoleBadge } from "../components/layout/UserMenu";
@@ -27,6 +28,7 @@ const ETATS = [
   { value: "a_verifier", label: "À vérifier" },
   { value: "verifie", label: "Vérifiés" },
   { value: "incomplet", label: "Profil incomplet" },
+  { value: "correction", label: "Correction demandée" },
   { value: "suspendu", label: "Suspendus" },
 ];
 
@@ -41,6 +43,7 @@ const EFFETS_SUSPENSION = {
 function Etat({ u }) {
   if (u.suspendu) return <Badge tone="danger">Suspendu</Badge>;
   if (u.role === "admin") return <Badge tone="ok">Actif</Badge>;
+  if (u.correction) return <Badge tone="danger">Correction demandée</Badge>;
   if (u.verified) return <Badge tone="info">Vérifié</Badge>;
   if (u.profileComplete) return <Badge tone="accent">À vérifier</Badge>;
   return <Badge tone="muted">Incomplet</Badge>;
@@ -62,6 +65,9 @@ export default function AdminUsersPage() {
   const [piece, setPiece] = useState(""); // URL blob: de la pièce d'identité affichée
   const [confirmation, setConfirmation] = useState(""); // "suspendre" | "supprimer"
   const [enCours, setEnCours] = useState(false);
+  const [correction, setCorrection] = useState(false); // fenêtre « Demander une correction »
+  const [messageCorrection, setMessageCorrection] = useState("");
+  const [erreurCorrection, setErreurCorrection] = useState("");
 
   // Remplace un compte dans la liste et dans la fiche ouverte.
   function maj(user) {
@@ -87,10 +93,28 @@ export default function AdminUsersPage() {
     setEnCours(true);
     try {
       const { user } = await apiRequest(`/users/${detail._id}/verify`, { method: "PUT", body: { verified } });
-      maj({ verified: user.verified, _id: user._id });
+      maj({ verified: user.verified, correction: user.correction, _id: user._id });
       toast.success(verified ? `Profil de ${user.nom} vérifié. Il est prévenu.` : `Vérification retirée pour ${user.nom}.`);
     } catch (err) {
       toast.error(err.message);
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  // Demande de correction : notification envoyée à l'utilisateur avec le message de l'admin.
+  async function envoyerCorrection(e) {
+    e.preventDefault();
+    const texte = messageCorrection.trim();
+    if (texte.length < 5) return setErreurCorrection("Expliquez ce qu'il faut corriger (5 caractères minimum).");
+    setEnCours(true);
+    try {
+      await apiRequest(`/users/${detail._id}/correction`, { method: "POST", body: { message: texte } });
+      maj({ _id: detail._id, correction: { message: texte, date: new Date().toISOString() } });
+      toast.success(`${detail.nom} a reçu votre demande. Elle reste affichée dans son espace jusqu'à ce qu'il la traite.`);
+      setCorrection(false);
+    } catch (err) {
+      setErreurCorrection(err.message);
     } finally {
       setEnCours(false);
     }
@@ -152,7 +176,7 @@ export default function AdminUsersPage() {
         <div className="flex flex-col gap-3 border-b border-ink/10 p-3 xl:flex-row xl:items-center xl:justify-between">
           <FilterTabs options={ROLES} value={params.role} onChange={(v) => liste.setParam("role", v)} label="Filtrer par rôle" />
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Select aria-label="Filtrer par état" value={params.etat} onChange={(e) => liste.setParam("etat", e.target.value)} placeholder="Tous les états" options={ETATS} className="sm:w-48 [&_select]:h-11" />
+            <Select aria-label="Filtrer par état" value={params.etat} onChange={(e) => liste.setParam("etat", e.target.value)} placeholder="Tous les états" options={ETATS} className="sm:w-56 [&_select]:h-11" />
             <SearchInput value={params.q} onChange={(v) => liste.setParam("q", v)} placeholder="Nom, e-mail, téléphone, CIN…" className="sm:w-72" />
           </div>
         </div>
@@ -200,6 +224,14 @@ export default function AdminUsersPage() {
               <Ligne label="Photo de profil">{d.photo ? "fournie" : ""}</Ligne>
             </dl>
 
+            {d.correction && (
+              <div className="rounded-xl border border-danger/30 bg-danger/8 p-4 text-sm">
+                <p className="font-semibold">Correction demandée le {formatDate(d.correction.date)}</p>
+                <p className="mt-1 break-words text-ink/85">« {d.correction.message} »</p>
+                <p className="mt-1 text-muted">En attente de l'utilisateur. Vous serez notifié quand il l'aura faite.</p>
+              </div>
+            )}
+
             {d.role !== "admin" && (
               <div className="rounded-xl border border-ink/10 p-4">
                 <p className="flex items-center gap-2 font-semibold">
@@ -236,6 +268,17 @@ export default function AdminUsersPage() {
                     Suspendre
                   </Button>
                 )}
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setMessageCorrection("");
+                    setErreurCorrection("");
+                    setCorrection(true);
+                  }}
+                >
+                  <MessageSquareWarning className="size-4" aria-hidden="true" />
+                  Demander une correction
+                </Button>
                 {d.verified ? (
                   <Button variant="secondary" loading={enCours} onClick={() => verifier(false)}>
                     Retirer la vérification
@@ -253,6 +296,32 @@ export default function AdminUsersPage() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal open={correction} onClose={() => setCorrection(false)} title={`Demander une correction à ${d?.nom || ""}`}>
+        <form onSubmit={envoyerCorrection} noValidate className="space-y-4">
+          <Input
+            as="textarea"
+            label="Message pour l'utilisateur"
+            rows={4}
+            maxLength={500}
+            value={messageCorrection}
+            onChange={(e) => {
+              setMessageCorrection(e.target.value);
+              setErreurCorrection("");
+            }}
+            error={erreurCorrection}
+            hint="Ex. « La photo de votre pièce d'identité est illisible, merci de la renvoyer. » Il la reçoit en notification."
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setCorrection(false)}>
+              Annuler
+            </Button>
+            <Button type="submit" loading={enCours}>
+              Envoyer
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <ConfirmDialog

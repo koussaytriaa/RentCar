@@ -187,6 +187,7 @@ export const getUsers = async (req, res) => {
       verifie: { verified: true },
       a_verifier: { profileComplete: true, verified: false, role: { $ne: "admin" } },
       incomplet: { profileComplete: false },
+      correction: { "correction.message": { $exists: true } },
     };
     if (etat !== undefined && etat !== "") {
       if (!ETATS[etat]) return res.status(400).json({ message: "Filtre invalide." });

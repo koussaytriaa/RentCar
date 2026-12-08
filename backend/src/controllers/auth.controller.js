@@ -23,6 +23,7 @@ export const publicUser = (u) => ({
   photo: u.photo || "",
   profileComplete: Boolean(u.profileComplete),
   verified: Boolean(u.verified),
+  correction: u.correction?.message ? u.correction : null,
 });
 
 function validateSignupInput({ nom, email, password, telephone, role }) {

@@ -30,6 +30,13 @@ const userSchema = new mongoose.Schema(
     profileComplete: { type: Boolean, default: false },
     // Badge « vérifié » posé par l'administrateur après contrôle des documents.
     verified: { type: Boolean, default: false },
+    // Demande de correction envoyée par l'administrateur (ex. « photo de la pièce illisible »).
+    // Affichée en bannière dans l'espace de l'utilisateur jusqu'à ce qu'il indique l'avoir faite
+    // ou que l'administrateur vérifie le profil. Absente = rien à corriger.
+    correction: {
+      type: new mongoose.Schema({ message: { type: String, maxlength: 500 }, date: Date }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true }
 );

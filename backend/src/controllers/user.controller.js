@@ -13,7 +13,7 @@ import {
   MIME_PHOTO,
 } from "../utils/uploads.js";
 import { journaliser } from "../utils/activity.js";
-import { notifier } from "../utils/notify.js";
+import { notifier, notifierAdmins } from "../utils/notify.js";
 
 // ---------- Outils ----------
 
@@ -37,6 +37,7 @@ export const profilPrive = (u) => ({
   aPieceIdentite: Boolean(u.pieceIdentite),
   profileComplete: u.profileComplete,
   verified: u.verified,
+  correction: u.correction?.message ? u.correction : null,
   createdAt: u.createdAt,
 });
 
@@ -155,6 +156,30 @@ export const updatePassword = async (req, res) => {
   }
 };
 
+// POST /api/users/me/correction-faite : l'utilisateur indique avoir fait la correction demandée.
+// La bannière disparaît et les administrateurs sont prévenus pour revérifier le profil.
+export const markCorrectionDone = async (req, res) => {
+  try {
+    const user = await lireMoi(req.user.id);
+    if (!user) return res.status(404).json({ message: "Compte introuvable." });
+    if (!user.correction?.message) return res.status(400).json({ message: "Aucune correction demandée." });
+
+    user.correction = undefined;
+    await user.save();
+    await journaliser(req, "profil.correction_faite", "indique avoir corrigé son profil", { type: "user", id: user._id });
+    await notifierAdmins({
+      type: "compte",
+      titre: "Profil corrigé",
+      message: `${user.nom} indique avoir fait la correction demandée. Vous pouvez revérifier son profil.`,
+      lien: `/admin/utilisateurs?q=${encodeURIComponent(user.email)}`,
+    });
+    res.json({ user: profilPrive(user) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
 // POST /api/users/me/photo  (multipart, champ "photo", 3 Mo max)
 export const uploadAvatar = (req, res) => {
   recevoirImage("photo", 3)(req, res, async (err) => {
@@ -267,6 +292,7 @@ export const verifyUser = async (req, res) => {
       return res.status(400).json({ message: "Profil incomplet (photo ou CIN manquant) : impossible de le vérifier." });
 
     user.verified = verified;
+    if (verified) user.correction = undefined; // profil validé : plus rien à corriger
     await user.save();
 
     await journaliser(req, verified ? "compte.verifie" : "compte.non_verifie",
@@ -278,6 +304,13 @@ export const verifyUser = async (req, res) => {
         message: "L'équipe RentCar a vérifié votre identité. Le badge « vérifié » apparaît sur votre compte.",
         lien: "/profil",
       });
+    else
+      await notifier(user._id, {
+        type: "compte",
+        titre: "Vérification retirée",
+        message: "Votre profil n'est plus marqué « vérifié ». Vérifiez vos informations ou contactez l'équipe RentCar.",
+        lien: "/profil",
+      });
     res.json({ user: { ...user.toJSON(), cin: user.cin || "" } });
   } catch (err) {
     console.error(err);
@@ -285,3 +318,29 @@ export const verifyUser = async (req, res) => {
   }
 };
 
+
+// POST /api/users/:id/correction  { message } : l'admin demande une correction du profil
+// (ex. « Photo de la pièce illisible »). L'utilisateur reçoit une notification.
+export const requestCorrection = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const message = typeof req.body.message === "string" ? req.body.message.trim() : "";
+    if (!isValidId(id)) return res.status(400).json({ message: "Identifiant invalide." });
+    if (message.length < 5 || message.length > 500)
+      return res.status(400).json({ message: "Le message doit faire entre 5 et 500 caractères." });
+
+    const user = await User.findById(id);
+    if (!user) return res.status(404).json({ message: "Compte introuvable." });
+    if (user.role === "admin") return res.status(400).json({ message: "Impossible de contacter un administrateur ici." });
+
+    // Gardée sur le compte : l'utilisateur la voit en bannière tant qu'elle n'est pas traitée.
+    user.correction = { message, date: new Date() };
+    await user.save();
+    await notifier(user._id, { type: "compte", titre: "Votre profil doit être corrigé", message, lien: "/profil" });
+    await journaliser(req, "compte.correction", `a demandé une correction du profil de ${user.nom} : « ${message.slice(0, 150)} »`, { type: "user", id: user._id });
+    res.json({ message: "Demande envoyée." });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
