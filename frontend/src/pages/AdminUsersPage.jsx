@@ -7,7 +7,8 @@ import Badge from "../components/ui/Badge";
 import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
-import Input from "../components/ui/Input";
+import CorrectionForm from "../components/forms/CorrectionForm";
+import HistoriqueButton from "../components/HistoriqueButton";
 import ActionIcone from "../components/ui/ActionIcone";
 import Avatar, { VerifiedBadge } from "../components/ui/Avatar";
 import { RoleBadge } from "../components/layout/UserMenu";
@@ -66,8 +67,6 @@ export default function AdminUsersPage() {
   const [confirmation, setConfirmation] = useState(""); // "suspendre" | "supprimer"
   const [enCours, setEnCours] = useState(false);
   const [correction, setCorrection] = useState(false); // fenêtre « Demander une correction »
-  const [messageCorrection, setMessageCorrection] = useState("");
-  const [erreurCorrection, setErreurCorrection] = useState("");
 
   // Remplace un compte dans la liste et dans la fiche ouverte.
   function maj(user) {
@@ -102,22 +101,12 @@ export default function AdminUsersPage() {
     }
   }
 
-  // Demande de correction : notification envoyée à l'utilisateur avec le message de l'admin.
-  async function envoyerCorrection(e) {
-    e.preventDefault();
-    const texte = messageCorrection.trim();
-    if (texte.length < 5) return setErreurCorrection("Expliquez ce qu'il faut corriger (5 caractères minimum).");
-    setEnCours(true);
-    try {
-      await apiRequest(`/users/${detail._id}/correction`, { method: "POST", body: { message: texte } });
-      maj({ _id: detail._id, correction: { message: texte, date: new Date().toISOString() } });
-      toast.success(`${detail.nom} a reçu votre demande. Elle reste affichée dans son espace jusqu'à ce qu'il la traite.`);
-      setCorrection(false);
-    } catch (err) {
-      setErreurCorrection(err.message);
-    } finally {
-      setEnCours(false);
-    }
+  // Demande de correction : notification + bannière chez l'utilisateur. Une erreur s'affiche dans le formulaire.
+  async function envoyerCorrection(texte) {
+    await apiRequest(`/users/${detail._id}/correction`, { method: "POST", body: { message: texte } });
+    maj({ _id: detail._id, correction: { message: texte, date: new Date().toISOString(), auteur: { nom: "vous", role: "admin" } } });
+    toast.success(`${detail.nom} a reçu votre demande. Elle reste affichée dans son espace jusqu'à ce qu'il la traite.`);
+    setCorrection(false);
   }
 
   async function changerSuspension(suspendu) {
@@ -213,6 +202,8 @@ export default function AdminUsersPage() {
                 </div>
                 <p className="text-sm text-muted">Inscrit le {formatDate(d.createdAt)}</p>
               </div>
+              {/* Réservations, avis, réclamations et activité du compte, en un document */}
+              {d.role === "client" && <HistoriqueButton path={`/admin/users/${d._id}/historique`} className="ml-auto shrink-0" />}
             </div>
 
             <dl>
@@ -226,9 +217,15 @@ export default function AdminUsersPage() {
 
             {d.correction && (
               <div className="rounded-xl border border-danger/30 bg-danger/8 p-4 text-sm">
-                <p className="font-semibold">Correction demandée le {formatDate(d.correction.date)}</p>
+                <p className="font-semibold">
+                  Correction demandée le {formatDate(d.correction.date)}
+                  {d.correction.auteur?.role === "agence" && ` par l'agence ${d.correction.auteur.nom}`}
+                </p>
                 <p className="mt-1 break-words text-ink/85">« {d.correction.message} »</p>
-                <p className="mt-1 text-muted">En attente de l'utilisateur. Vous serez notifié quand il l'aura faite.</p>
+                <p className="mt-1 text-muted">
+                  En attente de l'utilisateur.{" "}
+                  {d.correction.auteur?.role === "agence" ? "L'agence sera notifiée quand il l'aura faite." : "Vous serez notifié quand il l'aura faite."}
+                </p>
               </div>
             )}
 
@@ -270,11 +267,7 @@ export default function AdminUsersPage() {
                 )}
                 <Button
                   variant="secondary"
-                  onClick={() => {
-                    setMessageCorrection("");
-                    setErreurCorrection("");
-                    setCorrection(true);
-                  }}
+                  onClick={() => setCorrection(true)}
                 >
                   <MessageSquareWarning className="size-4" aria-hidden="true" />
                   Demander une correction
@@ -299,29 +292,7 @@ export default function AdminUsersPage() {
       </Modal>
 
       <Modal open={correction} onClose={() => setCorrection(false)} title={`Demander une correction à ${d?.nom || ""}`}>
-        <form onSubmit={envoyerCorrection} noValidate className="space-y-4">
-          <Input
-            as="textarea"
-            label="Message pour l'utilisateur"
-            rows={4}
-            maxLength={500}
-            value={messageCorrection}
-            onChange={(e) => {
-              setMessageCorrection(e.target.value);
-              setErreurCorrection("");
-            }}
-            error={erreurCorrection}
-            hint="Ex. « La photo de votre pièce d'identité est illisible, merci de la renvoyer. » Il la reçoit en notification."
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => setCorrection(false)}>
-              Annuler
-            </Button>
-            <Button type="submit" loading={enCours}>
-              Envoyer
-            </Button>
-          </div>
-        </form>
+        <CorrectionForm key={String(correction)} onSubmit={envoyerCorrection} onCancel={() => setCorrection(false)} />
       </Modal>
 
       <ConfirmDialog

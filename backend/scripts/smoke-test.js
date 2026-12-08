@@ -144,6 +144,41 @@ async function main() {
   f = await api(`/bookings/${resa._id}/receipt`, { token: karim.token, brut: true });
   verifier(f.status === 404, "reçu d'un autre client → 404");
 
+  console.log("\nDemande de correction par l'agence");
+  r = await api(`/bookings/${resa._id}/correction`, { token: atlas.token, method: "POST", body: { message: "Permis de conduire illisible." } });
+  verifier(r.status === 200 && r.data.correction.auteur.role === "agence", "l'agence demande une correction à son client");
+  const sahel = await connexion("sahel@rentcar.test", "Agence123!");
+  r = await api(`/bookings/${resa._id}/correction`, { token: sahel.token, method: "POST", body: { message: "Message de test" } });
+  verifier(r.status === 404, "une autre agence → 404 (pas son client)");
+  r = await api(`/bookings/${resa._id}/correction`, { token: sami.token, method: "POST", body: { message: "Message de test" } });
+  verifier(r.status === 403, "un client ne peut pas l'utiliser → 403");
+  r = await api("/users/me", { token: sami.token });
+  verifier(r.data.user.correction?.auteur?.nom === "Atlas Location" && !("id" in r.data.user.correction.auteur), "le client voit qui demande (sans identifiant)");
+  r = await api(`/bookings/${resa._id}`, { token: atlas.token });
+  verifier(/illisible/.test(r.data.booking.client.correction?.message), "l'agence voit sa demande sur la réservation");
+  const avantAtlas = (await api("/notifications/count", { token: atlas.token })).data.nonLues;
+  r = await api("/users/me/correction-faite", { token: sami.token, method: "POST" });
+  verifier(r.status === 200, "le client indique avoir corrigé");
+  r = await api("/notifications?lu=false", { token: atlas.token });
+  verifier(r.data.notifications.some((n) => n.titre === "Profil corrigé" && n.lien === `/agence/reservations/${resa._id}`), "l'agence est prévenue, lien vers la réservation");
+  verifier((await api("/notifications/count", { token: atlas.token })).data.nonLues === avantAtlas + 1, "une seule notification pour l'agence");
+
+  console.log("\nHistorique client (PDF)");
+  f = await api(`/admin/users/${samiId}/historique`, { token: admin.token, brut: true });
+  verifier(f.status === 200 && f.buffer.subarray(0, 4).toString() === "%PDF", "admin : historique complet en PDF");
+  f = await api(`/admin/users/${atlas.user.id}/historique`, { token: admin.token, brut: true });
+  verifier(f.status === 400, "admin : pas d'historique client pour une agence → 400");
+  f = await api(`/admin/users/${samiId}/historique`, { token: atlas.token, brut: true });
+  verifier(f.status === 403, "route admin interdite à une agence → 403");
+  f = await api(`/bookings/${resa._id}/historique-client`, { token: atlas.token, brut: true });
+  verifier(f.status === 200 && f.buffer.subarray(0, 4).toString() === "%PDF", "agence : historique de son client en PDF");
+  f = await api(`/bookings/${resa._id}/historique-client`, { token: sahel.token, brut: true });
+  verifier(f.status === 404, "autre agence → 404 (pas son client)");
+  f = await api(`/bookings/${resa._id}/historique-client`, { token: sami.token, brut: true });
+  verifier(f.status === 403, "client → 403");
+  r = await api("/admin/activity?action=compte&limit=5", { token: admin.token });
+  verifier(r.data.logs?.some((l) => /historique de son client Sami/.test(l.description)), "téléchargement inscrit au journal", JSON.stringify(r.data).slice(0, 200));
+
   console.log("\nExports");
   f = await api("/bookings/export?format=csv", { token: atlas.token, brut: true });
   verifier(f.status === 200 && f.buffer.toString("utf8").startsWith("﻿N° reçu;"), "export CSV agence (BOM + ;)");

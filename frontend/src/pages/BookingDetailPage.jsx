@@ -14,6 +14,8 @@ import { ErrorState } from "../components/ui/EmptyState";
 import Timeline from "../components/Timeline";
 import ReviewForm from "../components/forms/ReviewForm";
 import ComplaintForm from "../components/forms/ComplaintForm";
+import CorrectionForm from "../components/forms/CorrectionForm";
+import HistoriqueButton from "../components/HistoriqueButton";
 import useFetch from "../hooks/useFetch";
 import useAuth from "../hooks/useAuth";
 import { apiRequest, createReview } from "../lib/api";
@@ -64,7 +66,7 @@ export default function BookingDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const { data, setData, loading, error, reload } = useFetch(`/bookings/${id}`);
-  const [modale, setModale] = useState(""); // "annuler" | "refuser" | "avis" | "reclamation"
+  const [modale, setModale] = useState(""); // "annuler" | "refuser" | "avis" | "reclamation" | "correction"
 
   const base = BOOKING_BASE[user.role];
   const retour = (
@@ -124,6 +126,14 @@ export default function BookingDetailPage() {
     setData((d) => ({ ...d, reclamations: [complaint, ...d.reclamations] }));
     setModale("");
     toast.success("Réclamation envoyée. L'équipe RentCar vous répondra.");
+  }
+
+  // Agence : demande à son client de corriger son profil (bannière + notification chez lui).
+  async function demanderCorrection(message) {
+    const { correction } = await apiRequest(`/bookings/${b._id}/correction`, { method: "POST", body: { message } });
+    setData((d) => ({ ...d, booking: { ...d.booking, client: { ...d.booking.client, correction } } }));
+    setModale("");
+    toast.success(`${b.client.nom} a reçu votre demande. Vous serez notifié quand il l'aura faite.`);
   }
 
   const client = user.role === "client";
@@ -277,7 +287,33 @@ export default function BookingDetailPage() {
           </section>
 
           <section aria-label="Contacts" className={`${panneau} space-y-6 p-5 sm:p-6`}>
-            {!client && <Personne titre="Client" personne={b.client} cin={b.client?.cin} />}
+            {!client && (
+              <div>
+                <Personne titre="Client" personne={b.client} cin={b.client?.cin} />
+                {b.client?.correction && (
+                  <div className="mt-4 rounded-xl border border-danger/30 bg-danger/8 p-3 text-sm">
+                    <p className="font-semibold">
+                      Correction demandée le {formatDate(b.client.correction.date)}
+                      {user.role === "admin" && b.client.correction.auteur?.role === "agence" && ` par l'agence ${b.client.correction.auteur.nom}`}
+                    </p>
+                    <p className="mt-1 break-words text-ink/85">« {b.client.correction.message} »</p>
+                    <p className="mt-1 text-muted">En attente du client.</p>
+                  </div>
+                )}
+                {b.client && (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {/* Agence : ses réservations avec ce client ; admin : tout l'historique */}
+                    <HistoriqueButton path={agence ? `/bookings/${b._id}/historique-client` : `/admin/users/${b.client._id}/historique`} />
+                    {agence && ["en_attente", "confirmee"].includes(b.statut) && (
+                      <Button variant="secondary" size="sm" onClick={() => setModale("correction")}>
+                        <MessageSquareWarning className="size-4" aria-hidden="true" />
+                        {b.client.correction ? "Nouvelle demande de correction" : "Demander une correction"}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {!agence && <Personne titre="Agence" personne={b.car?.owner} />}
           </section>
         </div>
@@ -294,6 +330,14 @@ export default function BookingDetailPage() {
       </Modal>
       <Modal open={modale === "reclamation"} onClose={() => setModale("")} title="Signaler un problème" description="Décrivez ce qui s'est passé : l'équipe RentCar vous répondra.">
         <ComplaintForm onSubmit={reclamer} onCancel={() => setModale("")} />
+      </Modal>
+      <Modal
+        open={modale === "correction"}
+        onClose={() => setModale("")}
+        title={`Demander une correction à ${b.client?.nom || "ce client"}`}
+        description="Par exemple une photo floue ou un permis illisible. Seul l'administrateur peut poser le badge « vérifié »."
+      >
+        <CorrectionForm key={modale} onSubmit={demanderCorrection} onCancel={() => setModale("")} />
       </Modal>
     </>
   );

@@ -13,7 +13,8 @@ import {
   MIME_PHOTO,
 } from "../utils/uploads.js";
 import { journaliser } from "../utils/activity.js";
-import { notifier, notifierAdmins } from "../utils/notify.js";
+import { notifier } from "../utils/notify.js";
+import { correctionPublique, demanderCorrection, ERREUR_MESSAGE, lireMessageCorrection, prevenirAuteur } from "../utils/correction.js";
 
 // ---------- Outils ----------
 
@@ -37,7 +38,7 @@ export const profilPrive = (u) => ({
   aPieceIdentite: Boolean(u.pieceIdentite),
   profileComplete: u.profileComplete,
   verified: u.verified,
-  correction: u.correction?.message ? u.correction : null,
+  correction: correctionPublique(u.correction),
   createdAt: u.createdAt,
 });
 
@@ -164,15 +165,11 @@ export const markCorrectionDone = async (req, res) => {
     if (!user) return res.status(404).json({ message: "Compte introuvable." });
     if (!user.correction?.message) return res.status(400).json({ message: "Aucune correction demandée." });
 
+    const demande = user.correction;
     user.correction = undefined;
     await user.save();
     await journaliser(req, "profil.correction_faite", "indique avoir corrigé son profil", { type: "user", id: user._id });
-    await notifierAdmins({
-      type: "compte",
-      titre: "Profil corrigé",
-      message: `${user.nom} indique avoir fait la correction demandée. Vous pouvez revérifier son profil.`,
-      lien: `/admin/utilisateurs?q=${encodeURIComponent(user.email)}`,
-    });
+    await prevenirAuteur(user, demande); // l'agence qui a demandé, sinon les administrateurs
     res.json({ user: profilPrive(user) });
   } catch (err) {
     console.error(err);
@@ -324,20 +321,17 @@ export const verifyUser = async (req, res) => {
 export const requestCorrection = async (req, res) => {
   try {
     const { id } = req.params;
-    const message = typeof req.body.message === "string" ? req.body.message.trim() : "";
+    const message = lireMessageCorrection(req.body);
     if (!isValidId(id)) return res.status(400).json({ message: "Identifiant invalide." });
-    if (message.length < 5 || message.length > 500)
-      return res.status(400).json({ message: "Le message doit faire entre 5 et 500 caractères." });
+    if (!message) return res.status(400).json({ message: ERREUR_MESSAGE });
 
     const user = await User.findById(id);
     if (!user) return res.status(404).json({ message: "Compte introuvable." });
     if (user.role === "admin") return res.status(400).json({ message: "Impossible de contacter un administrateur ici." });
 
     // Gardée sur le compte : l'utilisateur la voit en bannière tant qu'elle n'est pas traitée.
-    user.correction = { message, date: new Date() };
-    await user.save();
-    await notifier(user._id, { type: "compte", titre: "Votre profil doit être corrigé", message, lien: "/profil" });
-    await journaliser(req, "compte.correction", `a demandé une correction du profil de ${user.nom} : « ${message.slice(0, 150)} »`, { type: "user", id: user._id });
+    const admin = await User.findById(req.user.id).select("nom");
+    await demanderCorrection(req, user, message, { auteurNom: admin?.nom || "RentCar" });
     res.json({ message: "Demande envoyée." });
   } catch (err) {
     console.error(err);

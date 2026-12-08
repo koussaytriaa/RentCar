@@ -1,4 +1,5 @@
 import express from "express";
+import { getClientHistoryAgency } from "../controllers/history.controller.js";
 import { protect, requireRole } from "../middleware/auth.js";
 import {
   createBooking,
@@ -10,6 +11,7 @@ import {
   getAgencyCalendar,
   updateBookingStatus,
   exportBookings,
+  requestClientCorrection,
 } from "../controllers/booking.controller.js";
 
 const router = express.Router();
@@ -27,6 +29,8 @@ router.patch("/:id/annuler", requireRole("client"), cancelBooking);
 router.get("/agence", requireRole("agence"), getAgencyBookings);
 router.get("/agence/calendrier", requireRole("agence"), getAgencyCalendar);
 router.patch("/:id/statut", requireRole("agence"), updateBookingStatus);
+router.post("/:id/correction", requireRole("agence"), requestClientCorrection);
+router.get("/:id/historique-client", requireRole("agence"), getClientHistoryAgency); // PDF
 
 // Agence (ses réservations) ou admin (toutes) : export CSV / PDF.
 router.get("/export", requireRole("agence", "admin"), exportBookings);

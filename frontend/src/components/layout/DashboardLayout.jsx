@@ -44,9 +44,10 @@ export default function DashboardLayout() {
   async function correctionFaite() {
     setEnvoiCorrection(true);
     try {
+      const demandeur = user.correction?.auteur?.role; // qui a demandé, pour le message de confirmation
       const { user: u } = await apiRequest("/users/me/correction-faite", { method: "POST" });
       updateUser(u);
-      toast.success("Merci ! L'administrateur est prévenu et va revérifier votre profil.");
+      toast.success(demandeur === "agence" ? "Merci ! L'agence est prévenue." : "Merci ! L'administrateur est prévenu et va revérifier votre profil.");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -137,17 +138,21 @@ export default function DashboardLayout() {
         </header>
 
         <main id="contenu" tabIndex={-1} className="mx-auto w-full max-w-7xl px-4 py-6 outline-none sm:px-6 sm:py-8 lg:px-8">
-          {/* Demande de correction de l'admin : reste affichée jusqu'à ce qu'elle soit traitée. */}
+          {/* Demande de correction (admin ou agence) : reste affichée jusqu'à ce qu'elle soit traitée. */}
           {user.correction && user.role !== "admin" && (
             <div role="status" className="mb-6 flex flex-col gap-3 rounded-2xl border border-danger/35 bg-danger/8 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 gap-3">
                 <MessageSquareWarning className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden="true" />
                 <div className="min-w-0">
-                  <p className="font-semibold">L'administrateur vous demande de corriger votre profil</p>
+                  <p className="font-semibold">
+                    {user.correction.auteur?.role === "agence"
+                      ? `L'agence ${user.correction.auteur.nom} vous demande de corriger votre profil`
+                      : "L'administrateur vous demande de corriger votre profil"}
+                  </p>
                   <p className="mt-1 text-sm break-words text-ink/85">« {user.correction.message} »</p>
                   <p className="mt-1 text-xs text-muted">
                     Envoyé le {formatDate(user.correction.date)}.{" "}
-                    {pathname === "/profil" ? "Faites la modification ci-dessous, puis prévenez-le." : ""}
+                    {pathname === "/profil" ? "Faites la modification ci-dessous, puis cliquez sur « J'ai fait la correction »." : ""}
                   </p>
                 </div>
               </div>

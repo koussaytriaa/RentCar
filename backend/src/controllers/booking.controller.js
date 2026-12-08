@@ -9,6 +9,7 @@ import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
 import { masquerCin } from "../utils/cin.js";
 import { notifier } from "../utils/notify.js";
 import { journaliser } from "../utils/activity.js";
+import { demanderCorrection, ERREUR_MESSAGE, lireMessageCorrection } from "../utils/correction.js";
 import { envoyerRecu, envoyerCsv, envoyerExportPdf, prix, jour, STATUTS as STATUT_LIBELLES } from "../utils/documents.js";
 
 const MAX_JOURS = 90;
@@ -208,7 +209,7 @@ async function chargerAutorisee(id, user) {
   if (!isValidId(id)) return null;
   const booking = await Booking.findById(id)
     .populate({ path: "car", select: CAR_FIELDS, populate: { path: "owner", select: "nom telephone email photo verified" } })
-    .populate("client", "nom email telephone photo verified +cin");
+    .populate("client", "nom email telephone photo verified correction +cin");
   if (!booking) return null;
   if (user.role === "admin") return booking;
   if (user.role === "client" && String(booking.client?._id) === user.id) return booking;
@@ -232,6 +233,10 @@ export const getBooking = async (req, res) => {
     if (data.client) {
       data.client.cin =
         req.user.role === "agence" ? masquerCin(booking.client.cin) : booking.client.cin || "";
+      // Demande de correction en cours : l'agence ne voit que la sienne.
+      const c = booking.client.correction;
+      const visible = c?.message && (req.user.role !== "agence" || String(c.auteur?.id) === req.user.id);
+      data.client.correction = visible ? { message: c.message, date: c.date, auteur: { nom: c.auteur?.nom, role: c.auteur?.role } } : null;
     }
     res.json({ booking: data, avis, reclamations });
   } catch (err) {
@@ -257,6 +262,30 @@ export const getReceipt = async (req, res) => {
   } catch (err) {
     console.error(err);
     if (!res.headersSent) res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// POST /api/bookings/:id/correction  { message } (agence)
+// L'agence demande à SON client de corriger son profil (ex. « permis illisible »).
+// Seulement pour une réservation en attente ou confirmée sur une de ses voitures.
+export const requestClientCorrection = async (req, res) => {
+  try {
+    const message = lireMessageCorrection(req.body);
+    if (!message) return res.status(400).json({ message: ERREUR_MESSAGE });
+
+    const booking = await chargerAutorisee(req.params.id, req.user);
+    if (!booking) return res.status(404).json({ message: "Réservation introuvable." });
+    if (!ACTIVE_STATUTS.includes(booking.statut))
+      return res.status(400).json({ message: "Possible seulement pour une réservation en attente ou confirmée." });
+
+    const client = await User.findById(booking.client?._id);
+    if (!client) return res.status(404).json({ message: "Le compte du client a été supprimé." });
+
+    await demanderCorrection(req, client, message, { auteurNom: booking.car.owner?.nom || "Agence", booking: booking._id });
+    res.json({ correction: { message, date: client.correction.date, auteur: { nom: client.correction.auteur.nom, role: "agence" } } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
   }
 };
 

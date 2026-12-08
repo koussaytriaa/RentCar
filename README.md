@@ -6,8 +6,8 @@ Chaque rôle a son propre espace, avec une barre latérale, des chiffres clés, 
 
 - **Visiteur** : parcourt le catalogue et filtre par ville, dates (disponibilité), carburant, boîte, places et prix, avec un tri par prix, année ou note.
 - **Client** : accueil avec son prochain départ, réservations (filtres, détail avec chronologie, reçu PDF), favoris, avis, réclamations. Il doit compléter son profil (photo + CIN) avant de réserver.
-- **Agence** : accueil avec la file des demandes à traiter et deux graphiques mensuels, gestion des voitures (validées par l'administrateur avant la mise en ligne), réservations reçues (accepter / refuser, export CSV et PDF), calendrier par voiture, revenus par mois et par voiture, avis reçus.
-- **Administrateur** : file de modération (voitures à valider, réclamations ouvertes, profils à vérifier), graphiques par mois, utilisateurs (vérifier, suspendre, supprimer), voitures, réservations (export), réclamations, avis, journal d'activité.
+- **Agence** : accueil avec la file des demandes à traiter et deux graphiques mensuels, gestion des voitures (validées par l'administrateur avant la mise en ligne), réservations reçues (accepter / refuser, export CSV et PDF), calendrier par voiture, revenus par mois et par voiture, avis reçus. Pour ses clients : demande de correction du profil et historique PDF (limité à ses propres réservations).
+- **Administrateur** : file de modération (voitures à valider, réclamations ouvertes, profils à vérifier), graphiques par mois, utilisateurs (vérifier, demander une correction, historique PDF d'un client, suspendre, supprimer), voitures, réservations (export), réclamations, avis, journal d'activité.
 
 ## Prérequis
 
@@ -87,7 +87,7 @@ Les numéros de téléphone (+216 00 …) et de CIN (000003xx) du jeu de donnée
 
 ## Tests
 
-`backend/scripts/smoke-test.js` vérifie 63 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
+`backend/scripts/smoke-test.js` vérifie 89 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
 
 ```bash
 # terminal 1 : une API sur une base de test
@@ -114,7 +114,7 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | PUT | `/users/me/password` | connecté | `{ currentPassword, newPassword }`, vérifie le mot de passe actuel |
 | POST / DELETE | `/users/me/photo` | connecté | Photo de profil (multipart, champ `photo`, 3 Mo) |
 | POST | `/users/me/piece` | connecté | Photo de la pièce d'identité ou du permis (champ `piece`, 5 Mo), stockée dans le dossier privé |
-| POST | `/users/me/correction-faite` | connecté | L'utilisateur indique avoir fait la correction : bannière retirée, admins notifiés |
+| POST | `/users/me/correction-faite` | connecté | L'utilisateur indique avoir fait la correction : bannière retirée, l'auteur de la demande (agence ou admins) notifié |
 | GET | `/users/:id/piece` | propriétaire ou admin | Lecture de la pièce (jamais mise en cache) |
 | PUT | `/users/:id/verify` | admin | `{ verified }` : badge « vérifié » (profil complet exigé) ; l'utilisateur est notifié dans les deux cas |
 | POST | `/users/:id/correction` | admin | `{ message }` : demande de correction, notifiée et affichée en bannière chez l'utilisateur |
@@ -142,6 +142,8 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | GET | `/bookings/agence` | agence | Réservations reçues (CIN du client masqué : `12****78`) |
 | GET | `/bookings/agence/calendrier?mois=AAAA-MM` | agence | Réservations du mois par voiture |
 | PATCH | `/bookings/:id/statut` | agence propriétaire | `{ statut: "confirmee" \| "refusee" }` |
+| POST | `/bookings/:id/correction` | agence | `{ message }` : demande de correction à son client (réservation en attente ou confirmée) |
+| GET | `/bookings/:id/historique-client` | agence | PDF : historique du client de cette réservation, limité aux voitures de l'agence (CIN masqué) |
 | GET | `/bookings/export?format=csv\|pdf` | agence, admin | Export de la liste filtrée |
 
 ### Avis, réclamations, favoris, notifications
@@ -176,6 +178,7 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | GET | `/admin/users` | admin | Comptes (filtres `role`, `etat=suspendu\|verifie\|a_verifier\|incomplet`), CIN en clair |
 | PATCH | `/admin/users/:id/suspension` | admin | `{ suspendu }` |
 | DELETE | `/admin/users/:id` | admin | Suppression (refusée si une location confirmée est en cours ou à venir) |
+| GET | `/admin/users/:id/historique` | admin | PDF : historique complet d'un client (réservations, avis, réclamations, activité du compte) |
 | GET | `/admin/bookings` | admin | Toutes les réservations |
 | GET | `/admin/activity` | admin | Journal d'activité (filtres `action`, `role`) |
 

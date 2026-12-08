@@ -33,8 +33,18 @@ const userSchema = new mongoose.Schema(
     // Demande de correction envoyée par l'administrateur (ex. « photo de la pièce illisible »).
     // Affichée en bannière dans l'espace de l'utilisateur jusqu'à ce qu'il indique l'avoir faite
     // ou que l'administrateur vérifie le profil. Absente = rien à corriger.
+    // auteur : l'admin ou l'agence qui demande (une agence, seulement pour ses clients) ;
+    // booking : la réservation d'où vient la demande d'une agence.
     correction: {
-      type: new mongoose.Schema({ message: { type: String, maxlength: 500 }, date: Date }, { _id: false }),
+      type: new mongoose.Schema(
+        {
+          message: { type: String, maxlength: 500 },
+          date: Date,
+          auteur: { id: mongoose.Schema.Types.ObjectId, nom: String, role: String },
+          booking: { type: mongoose.Schema.Types.ObjectId, ref: "Booking" },
+        },
+        { _id: false }
+      ),
       default: undefined,
     },
   },

@@ -4,6 +4,7 @@ import User, { ROLES } from "../models/User.js";
 import { EMAIL_REGEX, PHONE_REGEX } from "../utils/validate.js";
 import { journaliser } from "../utils/activity.js";
 import { notifier } from "../utils/notify.js";
+import { correctionPublique } from "../utils/correction.js";
 
 // Hash factice : quand l'e-mail est inconnu, on compare quand même un mot de passe
 // pour que la réponse prenne le même temps (on ne révèle pas si le compte existe).
@@ -23,7 +24,7 @@ export const publicUser = (u) => ({
   photo: u.photo || "",
   profileComplete: Boolean(u.profileComplete),
   verified: Boolean(u.verified),
-  correction: u.correction?.message ? u.correction : null,
+  correction: correctionPublique(u.correction),
 });
 
 function validateSignupInput({ nom, email, password, telephone, role }) {

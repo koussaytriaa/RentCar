@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
-import { daysBetween } from "./validate.js";
+import { daysBetween, today } from "./validate.js";
+import { masquerCin } from "./cin.js";
 
 // Fabrication des documents téléchargeables : reçu PDF, export PDF et export CSV.
 // Les contrôleurs vérifient les droits, puis appellent ces fonctions avec `res`.
@@ -220,4 +221,205 @@ export async function envoyerExportPdf(res, bookings, { titre, sousTitre, nomFic
     .text(`${bookings.length} réservation(s) - chiffre d'affaires confirmé : ${prix(total)}`, 36, Math.min(y + 14, 560));
 
   await envoyerPdf(res, doc, nomFichier);
+}
+
+// ---------- Historique d'un client (admin : tout ; agence : ses réservations) ----------
+
+const X0 = 50; // marge gauche
+const LARGEUR = 495; // largeur utile d'une page A4 portrait
+const BAS = 770; // au-delà, on passe à la page suivante (le pied de page est en dessous)
+const dateHeure = new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Tunis" });
+
+// Statut lu par un humain : une location confirmée dont le retour est passé est « Terminée ».
+const statutLisible = (b) => (b.statut === "confirmee" && new Date(b.dateFin) <= today() ? "Terminée" : STATUTS[b.statut]);
+const voiture = (car) => (car ? `${car.marque} ${car.modele}` : "Voiture supprimée");
+
+// Saute à une nouvelle page si `hauteur` ne tient plus ; renvoie le y où écrire.
+function place(doc, y, hauteur) {
+  if (y + hauteur <= BAS) return y;
+  doc.addPage();
+  return 50;
+}
+
+function titreSection(doc, y, titre, detail = "") {
+  y = place(doc, y, 70); // un titre n'est jamais seul en bas de page
+  doc.font("Helvetica-Bold").fontSize(11).fillColor(NUIT).text(titre, X0, y, { lineBreak: false });
+  if (detail) doc.font("Helvetica").fontSize(9).fillColor(GRIS).text(propre(detail), X0, y + 1, { width: LARGEUR, align: "right" });
+  return y + 20;
+}
+
+// Tableau à hauteur de ligne variable (les commentaires peuvent être longs).
+// colonnes : [{ titre, largeur, valeur: (ligne) => texte, align? }] ; l'en-tête est répété à chaque page.
+function tableau(doc, y, colonnes, lignes, vide) {
+  if (lignes.length === 0) {
+    doc.font("Helvetica").fontSize(10).fillColor(GRIS).text(vide, X0, y);
+    return y + 30;
+  }
+  const entete = (yEntete) => {
+    doc.rect(X0, yEntete, LARGEUR, 20).fill(NUIT);
+    doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#e8edf5");
+    let x = X0;
+    for (const c of colonnes) {
+      doc.text(c.titre, x + 5, yEntete + 6, { width: c.largeur - 10, align: c.align || "left", lineBreak: false });
+      x += c.largeur;
+    }
+    return yEntete + 20;
+  };
+
+  y = entete(place(doc, y, 44));
+  lignes.forEach((ligne, i) => {
+    doc.font("Helvetica").fontSize(8.5);
+    const textes = colonnes.map((c) => propre(c.valeur(ligne)));
+    const hauteur = Math.max(18, ...textes.map((t, k) => doc.heightOfString(t, { width: colonnes[k].largeur - 10 }) + 9));
+    if (y + hauteur > BAS) {
+      doc.addPage();
+      y = entete(50);
+    }
+    if (i % 2 === 0) doc.rect(X0, y, LARGEUR, hauteur).fill("#f3f5f8");
+    doc.font("Helvetica").fontSize(8.5).fillColor(NUIT);
+    let x = X0;
+    textes.forEach((t, k) => {
+      doc.text(t, x + 5, y + 5, { width: colonnes[k].largeur - 10, align: colonnes[k].align || "left" });
+      x += colonnes[k].largeur;
+    });
+    y += hauteur;
+  });
+  return y + 24;
+}
+
+// Ligne « libellé ........ valeur » du bloc identité (deux colonnes).
+function identite(doc, y, lignes) {
+  const demi = (LARGEUR - 20) / 2;
+  lignes.forEach(([k, v], i) => {
+    const x = X0 + (i % 2) * (demi + 20);
+    const yLigne = y + Math.floor(i / 2) * 22;
+    doc.moveTo(x, yLigne + 18).lineTo(x + demi, yLigne + 18).lineWidth(0.5).strokeColor("#dfe3ea").stroke();
+    doc.font("Helvetica").fontSize(9).fillColor(GRIS).text(k, x, yLigne + 4, { lineBreak: false });
+    doc.font("Helvetica-Bold").fontSize(9).fillColor(NUIT).text(propre(v || "-"), x + 90, yLigne + 4, { width: demi - 90, align: "right", lineBreak: false, ellipsis: true });
+  });
+  return y + Math.ceil(lignes.length / 2) * 22 + 18;
+}
+
+// Quatre chiffres clés en tuiles.
+function tuiles(doc, y, chiffres) {
+  const w = (LARGEUR - 30) / 4;
+  chiffres.forEach(([label, valeur], i) => {
+    const x = X0 + i * (w + 10);
+    doc.roundedRect(x, y, w, 54, 6).fill("#f3f5f8");
+    doc.font("Helvetica").fontSize(8.5).fillColor(GRIS).text(label, x + 10, y + 10, { width: w - 20, lineBreak: false });
+    doc.font("Helvetica-Bold").fontSize(15).fillColor(NUIT).text(propre(valeur), x + 10, y + 26, { width: w - 20, lineBreak: false });
+  });
+  return y + 74;
+}
+
+// client : User (+cin) ; bookings peuplés (car + car.owner.nom) ; avis peuplés (car) ;
+// reclamations peuplées (booking.car) et journal : admin seulement.
+// agence : { nom } quand c'est une agence qui télécharge → vue limitée et CIN masqué.
+export async function envoyerHistorique(res, { client, bookings, avis, reclamations = [], journal = [], agence = null }) {
+  const doc = new PDFDocument({
+    size: "A4",
+    margin: 50,
+    bufferPages: true, // pour numéroter les pages à la fin (« Page 2 / 3 »)
+    info: { Title: `Historique - ${client.nom}`, Author: "RentCar" },
+  });
+
+  // En-tête
+  logo(doc, X0, 45);
+  doc.font("Helvetica-Bold").fontSize(18).fillColor(NUIT).text("Historique client", 300, 48, { width: 245, align: "right" });
+  doc.font("Helvetica").fontSize(10).fillColor(GRIS)
+    .text(`Généré le ${propre(dateHeure.format(new Date()))}`, 300, 72, { width: 245, align: "right" })
+    .text(agence ? `Établi par ${agence.nom}` : "Établi par l'administration RentCar", 300, 86, { width: 245, align: "right" });
+  doc.moveTo(X0, 115).lineTo(545, 115).lineWidth(2).strokeColor(AMBRE).stroke();
+
+  // Client
+  doc.font("Helvetica-Bold").fontSize(16).fillColor(NUIT).text(propre(client.nom), X0, 132);
+  doc.font("Helvetica").fontSize(10).fillColor(GRIS).text(propre(client.email), X0, 153);
+  const etat = client.suspendu ? "Suspendu" : client.verified ? "Vérifié" : client.profileComplete ? "À vérifier" : "Profil incomplet";
+  const lignes = [
+    ["Téléphone", client.telephone],
+    ["CIN", agence ? masquerCin(client.cin) : client.cin],
+    ["Client depuis", jour(client.createdAt)],
+    ["Compte", etat],
+  ];
+  if (!agence) {
+    lignes.push(["Adresse", client.adresse]);
+    lignes.push(["Correction en cours", client.correction?.message ? `Oui, depuis le ${jourCourt(client.correction.date)}` : "Non"]);
+  }
+  let y = identite(doc, 178, lignes);
+
+  // Chiffres clés
+  const confirmees = bookings.filter((b) => b.statut === "confirmee");
+  const terminees = confirmees.filter((b) => new Date(b.dateFin) <= today()).length;
+  const compte = (statut) => bookings.filter((b) => b.statut === statut).length;
+  y = tuiles(doc, y, [
+    ["Réservations", String(bookings.length)],
+    ["Locations confirmées", `${confirmees.length}${terminees ? ` (${terminees} term.)` : ""}`],
+    [agence ? "Chiffre d'affaires" : "Montant total", prix(confirmees.reduce((s, b) => s + b.prixTotal, 0))],
+    ["Annulées / refusées", `${compte("annulee")} / ${compte("refusee")}`],
+  ]);
+
+  // Réservations
+  y = titreSection(doc, y, "Réservations", agence ? `Sur les voitures de ${agence.nom} uniquement` : "Toutes agences");
+  const colsResa = agence
+    ? [
+        { titre: "Demande", largeur: 58, valeur: (b) => jourCourt(b.createdAt) },
+        { titre: "N° reçu", largeur: 100, valeur: (b) => b.numeroRecu || "-" },
+        { titre: "Voiture", largeur: 100, valeur: (b) => voiture(b.car) },
+        { titre: "Période", largeur: 115, valeur: (b) => `${jourCourt(b.dateDebut)} - ${jourCourt(b.dateFin)}` },
+        { titre: "Total", largeur: 62, valeur: (b) => prix(b.prixTotal), align: "right" },
+        { titre: "Statut", largeur: 60, valeur: statutLisible },
+      ]
+    : [
+        { titre: "Demande", largeur: 58, valeur: (b) => jourCourt(b.createdAt) },
+        { titre: "Voiture", largeur: 100, valeur: (b) => voiture(b.car) },
+        { titre: "Agence", largeur: 90, valeur: (b) => b.car?.owner?.nom || "-" },
+        { titre: "Période", largeur: 115, valeur: (b) => `${jourCourt(b.dateDebut)} - ${jourCourt(b.dateFin)}` },
+        { titre: "Total", largeur: 72, valeur: (b) => prix(b.prixTotal), align: "right" },
+        { titre: "Statut", largeur: 60, valeur: statutLisible },
+      ];
+  y = tableau(doc, y, colsResa, bookings, "Aucune réservation.");
+
+  // Avis
+  y = titreSection(doc, y, "Avis publiés", avis.length ? `Note moyenne : ${(avis.reduce((s, a) => s + a.note, 0) / avis.length).toFixed(1).replace(".", ",")} / 5` : "");
+  y = tableau(doc, y, [
+    { titre: "Date", largeur: 62, valeur: (a) => jourCourt(a.createdAt) },
+    { titre: "Voiture", largeur: 110, valeur: (a) => voiture(a.car) },
+    { titre: "Note", largeur: 45, valeur: (a) => `${a.note} / 5` },
+    { titre: "Commentaire", largeur: 278, valeur: (a) => a.commentaire || "-" },
+  ], avis, "Aucun avis publié.");
+
+  if (!agence) {
+    // Réclamations
+    y = titreSection(doc, y, "Réclamations");
+    y = tableau(doc, y, [
+      { titre: "Date", largeur: 58, valeur: (r) => jourCourt(r.createdAt) },
+      { titre: "Voiture", largeur: 90, valeur: (r) => voiture(r.booking?.car) },
+      { titre: "Statut", largeur: 50, valeur: (r) => (r.statut === "resolue" ? "Résolue" : "Ouverte") },
+      { titre: "Message", largeur: 150, valeur: (r) => r.message },
+      { titre: "Réponse de RentCar", largeur: 147, valeur: (r) => r.reponse || "-" },
+    ], reclamations, "Aucune réclamation.");
+
+    // Journal : actions du client et actions faites sur son compte (connexions exclues).
+    y = titreSection(doc, y, "Activité du compte", journal.length >= 60 ? "60 dernières actions" : "");
+    tableau(doc, y, [
+      { titre: "Date", largeur: 85, valeur: (l) => dateHeure.format(l.createdAt) },
+      { titre: "Par", largeur: 110, valeur: (l) => l.nomActeur },
+      { titre: "Action", largeur: 300, valeur: (l) => l.description },
+    ], journal, "Aucune activité enregistrée.");
+  }
+
+  // Pied de page sur chaque page : confidentialité + numéro.
+  const pages = doc.bufferedPageRange();
+  for (let i = 0; i < pages.count; i++) {
+    doc.switchToPage(pages.start + i);
+    doc.page.margins.bottom = 0; // écrire sous la marge sans créer de page
+    doc.moveTo(X0, 795).lineTo(545, 795).lineWidth(0.5).strokeColor("#dfe3ea").stroke();
+    doc.font("Helvetica").fontSize(8).fillColor(GRIS)
+      .text(propre(`Historique de ${client.nom} - document confidentiel, usage interne`), X0, 802, { width: 400, lineBreak: false })
+      .text(`Page ${i + 1} / ${pages.count}`, 445, 802, { width: 100, align: "right", lineBreak: false });
+  }
+
+  // « Yasmine Ben Ali » → historique-yasmine-ben-ali-2026-12-08.pdf
+  const slug = client.nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  await envoyerPdf(res, doc, `historique-${slug || "client"}-${today().toISOString().slice(0, 10)}.pdf`);
 }
