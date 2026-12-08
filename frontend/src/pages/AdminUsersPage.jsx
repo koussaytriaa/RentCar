@@ -9,6 +9,7 @@ import Select from "../components/ui/Select";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import CorrectionForm from "../components/forms/CorrectionForm";
 import HistoriqueButton from "../components/HistoriqueButton";
+import CorrectionStatus from "../components/CorrectionStatus";
 import ActionIcone from "../components/ui/ActionIcone";
 import Avatar, { VerifiedBadge } from "../components/ui/Avatar";
 import { RoleBadge } from "../components/layout/UserMenu";
@@ -29,7 +30,7 @@ const ETATS = [
   { value: "a_verifier", label: "À vérifier" },
   { value: "verifie", label: "Vérifiés" },
   { value: "incomplet", label: "Profil incomplet" },
-  { value: "correction", label: "Correction demandée" },
+  { value: "correction", label: "Correction en cours" },
   { value: "suspendu", label: "Suspendus" },
 ];
 
@@ -44,6 +45,7 @@ const EFFETS_SUSPENSION = {
 function Etat({ u }) {
   if (u.suspendu) return <Badge tone="danger">Suspendu</Badge>;
   if (u.role === "admin") return <Badge tone="ok">Actif</Badge>;
+  if (u.correction?.statut === "a_verifier") return <Badge tone="accent">Correction à vérifier</Badge>;
   if (u.correction) return <Badge tone="danger">Correction demandée</Badge>;
   if (u.verified) return <Badge tone="info">Vérifié</Badge>;
   if (u.profileComplete) return <Badge tone="accent">À vérifier</Badge>;
@@ -104,7 +106,7 @@ export default function AdminUsersPage() {
   // Demande de correction : notification + bannière chez l'utilisateur. Une erreur s'affiche dans le formulaire.
   async function envoyerCorrection(texte) {
     await apiRequest(`/users/${detail._id}/correction`, { method: "POST", body: { message: texte } });
-    maj({ _id: detail._id, correction: { message: texte, date: new Date().toISOString(), auteur: { nom: "vous", role: "admin" } } });
+    maj({ _id: detail._id, correction: { message: texte, date: new Date().toISOString(), statut: "demandee", changements: [], auteur: { role: "admin" } } });
     toast.success(`${detail.nom} a reçu votre demande. Elle reste affichée dans son espace jusqu'à ce qu'il la traite.`);
     setCorrection(false);
   }
@@ -216,17 +218,20 @@ export default function AdminUsersPage() {
             </dl>
 
             {d.correction && (
-              <div className="rounded-xl border border-danger/30 bg-danger/8 p-4 text-sm">
-                <p className="font-semibold">
-                  Correction demandée le {formatDate(d.correction.date)}
-                  {d.correction.auteur?.role === "agence" && ` par l'agence ${d.correction.auteur.nom}`}
-                </p>
-                <p className="mt-1 break-words text-ink/85">« {d.correction.message} »</p>
-                <p className="mt-1 text-muted">
-                  En attente de l'utilisateur.{" "}
-                  {d.correction.auteur?.role === "agence" ? "L'agence sera notifiée quand il l'aura faite." : "Vous serez notifié quand il l'aura faite."}
-                </p>
-              </div>
+              <CorrectionStatus
+                correction={{ statut: "demandee", changements: [], ...d.correction }}
+                nom={d.nom}
+                afficherAuteur
+                peutVerifier
+                onValider={async () => {
+                  await apiRequest(`/users/${d._id}/correction/valider`, { method: "POST" });
+                  maj({ _id: d._id, correction: null });
+                }}
+                onRedemander={async (message) => {
+                  const { correction } = await apiRequest(`/users/${d._id}/correction/redemander`, { method: "POST", body: { message } });
+                  maj({ _id: d._id, correction });
+                }}
+              />
             )}
 
             {d.role !== "admin" && (

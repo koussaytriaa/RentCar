@@ -12,6 +12,8 @@ import {
   verifyUser,
   requestCorrection,
   markCorrectionDone,
+  validateCorrection,
+  rejectCorrection,
 } from "../controllers/user.controller.js";
 
 const router = express.Router();
@@ -51,5 +53,7 @@ router.get("/:id/piece", getPiece);
 // Admin : badge « vérifié ».
 router.put("/:id/verify", adminOnly, verifyUser);
 router.post("/:id/correction", adminOnly, requestCorrection);
+router.post("/:id/correction/valider", adminOnly, validateCorrection);
+router.post("/:id/correction/redemander", adminOnly, rejectCorrection);
 
 export default router;

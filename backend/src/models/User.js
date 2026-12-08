@@ -30,7 +30,7 @@ const userSchema = new mongoose.Schema(
     profileComplete: { type: Boolean, default: false },
     // Badge « vérifié » posé par l'administrateur après contrôle des documents.
     verified: { type: Boolean, default: false },
-    // Demande de correction envoyée par l'administrateur (ex. « photo de la pièce illisible »).
+    // Demande de correction envoyée par l'administrateur ou une agence (ex. « photo de la pièce illisible »).
     // Affichée en bannière dans l'espace de l'utilisateur jusqu'à ce qu'il indique l'avoir faite
     // ou que l'administrateur vérifie le profil. Absente = rien à corriger.
     // auteur : l'admin ou l'agence qui demande (une agence, seulement pour ses clients) ;
@@ -40,6 +40,11 @@ const userSchema = new mongoose.Schema(
         {
           message: { type: String, maxlength: 500 },
           date: Date,
+          // « demandee » : l'utilisateur doit corriger ; « a_verifier » : l'auteur doit vérifier puis valider.
+          statut: { type: String, enum: ["demandee", "a_verifier"], default: "demandee" },
+          changements: { type: [String], default: [] }, // ce que l'utilisateur a modifié depuis la demande
+          faiteLe: Date, // quand l'utilisateur a indiqué avoir corrigé
+          relances: { type: Number, default: 0 }, // nombre de fois où la correction a été refusée
           auteur: { id: mongoose.Schema.Types.ObjectId, nom: String, role: String },
           booking: { type: mongoose.Schema.Types.ObjectId, ref: "Booking" },
         },

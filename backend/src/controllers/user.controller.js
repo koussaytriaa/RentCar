@@ -14,7 +14,17 @@ import {
 } from "../utils/uploads.js";
 import { journaliser } from "../utils/activity.js";
 import { notifier } from "../utils/notify.js";
-import { correctionPublique, demanderCorrection, ERREUR_MESSAGE, lireMessageCorrection, prevenirAuteur } from "../utils/correction.js";
+import {
+  correctionPublique,
+  demanderCorrection,
+  ERREUR_MESSAGE,
+  lireMessageCorrection,
+  noterChangements,
+  redemanderCorrection,
+  signalerCorrectionFaite,
+  statutCorrection,
+  validerCorrection,
+} from "../utils/correction.js";
 
 // ---------- Outils ----------
 
@@ -99,6 +109,16 @@ export const updateMe = async (req, res) => {
     if (error) return res.status(400).json({ message: error });
 
     const { nom, telephone, adresse, cin, registreCommerce } = req.body;
+    // Ce qui change réellement (noté sur une demande de correction en cours).
+    const differe = (valeur, actuelle) => valeur !== undefined && valeur.trim() !== (actuelle || "");
+    const changements = [
+      differe(nom, user.nom) && "Nom",
+      differe(telephone, user.telephone) && "Téléphone",
+      differe(adresse, user.adresse) && "Adresse",
+      differe(cin, user.cin) && "Numéro de CIN",
+      user.role === "agence" && differe(registreCommerce, user.registreCommerce) && "Registre de commerce",
+    ].filter(Boolean);
+
     if (nom !== undefined) user.nom = nom.trim();
     if (telephone !== undefined) user.telephone = telephone.trim();
     if (adresse !== undefined) user.adresse = adresse.trim();
@@ -116,6 +136,7 @@ export const updateMe = async (req, res) => {
     }
 
     user.profileComplete = estProfilComplet(user);
+    noterChangements(user, changements);
     await user.save();
     await journaliser(req, "profil.modifie", "a modifié son profil", { type: "user", id: user._id });
     res.json({ user: profilPrive(user) });
@@ -158,18 +179,14 @@ export const updatePassword = async (req, res) => {
 };
 
 // POST /api/users/me/correction-faite : l'utilisateur indique avoir fait la correction demandée.
-// La bannière disparaît et les administrateurs sont prévenus pour revérifier le profil.
+// Refusé s'il n'a rien modifié depuis la demande. La demande passe « à vérifier » :
+// c'est l'auteur (agence ou admin) qui la valide, pas l'utilisateur.
 export const markCorrectionDone = async (req, res) => {
   try {
     const user = await lireMoi(req.user.id);
     if (!user) return res.status(404).json({ message: "Compte introuvable." });
-    if (!user.correction?.message) return res.status(400).json({ message: "Aucune correction demandée." });
-
-    const demande = user.correction;
-    user.correction = undefined;
-    await user.save();
-    await journaliser(req, "profil.correction_faite", "indique avoir corrigé son profil", { type: "user", id: user._id });
-    await prevenirAuteur(user, demande); // l'agence qui a demandé, sinon les administrateurs
+    const erreur = await signalerCorrectionFaite(req, user);
+    if (erreur) return res.status(400).json({ message: erreur });
     res.json({ user: profilPrive(user) });
   } catch (err) {
     console.error(err);
@@ -192,6 +209,7 @@ export const uploadAvatar = (req, res) => {
       const ancienne = user.photo;
       user.photo = await enregistrerAvatar(req.file.buffer, ext);
       user.profileComplete = estProfilComplet(user);
+      noterChangements(user, ["Photo de profil"]);
       await user.save();
       await supprimerAvatar(ancienne);
       res.json({ user: profilPrive(user) });
@@ -210,6 +228,7 @@ export const deleteAvatar = async (req, res) => {
     const ancienne = user.photo;
     user.photo = "";
     user.profileComplete = estProfilComplet(user);
+    noterChangements(user, ["Photo de profil"]);
     await user.save();
     await supprimerAvatar(ancienne);
     res.json({ user: profilPrive(user) });
@@ -234,6 +253,7 @@ export const uploadPiece = (req, res) => {
       const ancienne = user.pieceIdentite;
       user.pieceIdentite = await enregistrerPiece(req.file.buffer, ext);
       user.verified = false; // nouveau document → nouvelle vérification
+      noterChangements(user, ["Pièce d'identité"]);
       await user.save();
       await supprimerPiece(ancienne);
       await journaliser(req, "profil.piece", "a envoyé une pièce d'identité", { type: "user", id: user._id });
@@ -253,10 +273,15 @@ export const getPiece = async (req, res) => {
   try {
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ message: "Identifiant invalide." });
-    if (req.user.role !== "admin" && req.user.id !== id)
-      return res.status(404).json({ message: "Document introuvable." });
 
     const user = await User.findById(id).select("+pieceIdentite");
+    // Le titulaire, un admin, ou l'agence qui lui a demandé une correction (tant qu'elle est ouverte :
+    // elle doit pouvoir vérifier le document). Pour tous les autres → 404.
+    const autorise =
+      req.user.role === "admin" ||
+      req.user.id === id ||
+      (req.user.role === "agence" && user?.correction?.message && String(user.correction.auteur?.id) === req.user.id);
+    if (!autorise) return res.status(404).json({ message: "Document introuvable." });
     const chemin = cheminPiece(user?.pieceIdentite);
     if (!chemin) return res.status(404).json({ message: "Document introuvable." });
 
@@ -289,7 +314,9 @@ export const verifyUser = async (req, res) => {
       return res.status(400).json({ message: "Profil incomplet (photo ou CIN manquant) : impossible de le vérifier." });
 
     user.verified = verified;
-    if (verified) user.correction = undefined; // profil validé : plus rien à corriger
+    // Profil validé par l'admin : sa propre demande de correction est close.
+    // (Une demande d'agence reste : c'est à l'agence de vérifier ce qu'elle a demandé.)
+    if (verified && user.correction?.auteur?.role !== "agence") user.correction = undefined;
     await user.save();
 
     await journaliser(req, verified ? "compte.verifie" : "compte.non_verifie",
@@ -333,6 +360,45 @@ export const requestCorrection = async (req, res) => {
     const admin = await User.findById(req.user.id).select("nom");
     await demanderCorrection(req, user, message, { auteurNom: admin?.nom || "RentCar" });
     res.json({ message: "Demande envoyée." });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// POST /api/users/:id/correction/valider        (admin) : la correction est conforme.
+// POST /api/users/:id/correction/redemander { message } (admin) : à refaire.
+// L'admin peut aussi trancher une demande faite par une agence.
+async function chargerCorrectionAVerifier(req, res) {
+  const { id } = req.params;
+  if (!isValidId(id)) return void res.status(400).json({ message: "Identifiant invalide." });
+  const user = await User.findById(id);
+  if (!user) return void res.status(404).json({ message: "Compte introuvable." });
+  if (statutCorrection(user.correction) !== "a_verifier")
+    return void res.status(400).json({ message: "Aucune correction à vérifier pour ce compte." });
+  return user;
+}
+
+export const validateCorrection = async (req, res) => {
+  try {
+    const user = await chargerCorrectionAVerifier(req, res);
+    if (!user) return;
+    await validerCorrection(req, user);
+    res.json({ correction: null });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+export const rejectCorrection = async (req, res) => {
+  try {
+    const message = lireMessageCorrection(req.body);
+    if (!message) return res.status(400).json({ message: ERREUR_MESSAGE });
+    const user = await chargerCorrectionAVerifier(req, res);
+    if (!user) return;
+    await redemanderCorrection(req, user, message);
+    res.json({ correction: user.correction });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });

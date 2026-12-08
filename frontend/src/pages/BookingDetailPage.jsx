@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import { ArrowLeft, Check, FileDown, Mail, MessageSquareWarning, Phone, Star, X } from "lucide-react";
+import { ArrowLeft, Check, Eye, FileDown, Mail, MessageSquareWarning, Phone, Star, X } from "lucide-react";
 import PageHeader from "../components/ui/PageHeader";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
@@ -16,9 +16,10 @@ import ReviewForm from "../components/forms/ReviewForm";
 import ComplaintForm from "../components/forms/ComplaintForm";
 import CorrectionForm from "../components/forms/CorrectionForm";
 import HistoriqueButton from "../components/HistoriqueButton";
+import CorrectionStatus from "../components/CorrectionStatus";
 import useFetch from "../hooks/useFetch";
 import useAuth from "../hooks/useAuth";
-import { apiRequest, createReview } from "../lib/api";
+import { apiRequest, createReview, imagePrivee } from "../lib/api";
 import { aUnRecu, chronologie, estTerminee, peutAnnuler, telechargerRecu } from "../lib/bookings";
 import { BOOKING_BASE } from "../lib/constants";
 import { firstCarImage } from "../lib/images";
@@ -67,6 +68,7 @@ export default function BookingDetailPage() {
   const { user } = useAuth();
   const { data, setData, loading, error, reload } = useFetch(`/bookings/${id}`);
   const [modale, setModale] = useState(""); // "annuler" | "refuser" | "avis" | "reclamation" | "correction"
+  const [piece, setPiece] = useState(""); // URL blob: de la pièce d'identité du client, pendant une vérification
 
   const base = BOOKING_BASE[user.role];
   const retour = (
@@ -134,6 +136,22 @@ export default function BookingDetailPage() {
     setData((d) => ({ ...d, booking: { ...d.booking, client: { ...d.booking.client, correction } } }));
     setModale("");
     toast.success(`${b.client.nom} a reçu votre demande. Vous serez notifié quand il l'aura faite.`);
+  }
+
+  // Vérification d'une correction : l'agence passe par la réservation, l'admin par le compte.
+  const baseCorrection = user.role === "agence" ? `/bookings/${b._id}/correction` : `/users/${b.client?._id}/correction`;
+  const majCorrection = (correction) => setData((d) => ({ ...d, booking: { ...d.booking, client: { ...d.booking.client, correction } } }));
+
+  async function voirPiece() {
+    try {
+      setPiece(await imagePrivee(`/users/${b.client._id}/piece`));
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+  function fermerPiece() {
+    URL.revokeObjectURL(piece);
+    setPiece("");
   }
 
   const client = user.role === "client";
@@ -291,20 +309,35 @@ export default function BookingDetailPage() {
               <div>
                 <Personne titre="Client" personne={b.client} cin={b.client?.cin} />
                 {b.client?.correction && (
-                  <div className="mt-4 rounded-xl border border-danger/30 bg-danger/8 p-3 text-sm">
-                    <p className="font-semibold">
-                      Correction demandée le {formatDate(b.client.correction.date)}
-                      {user.role === "admin" && b.client.correction.auteur?.role === "agence" && ` par l'agence ${b.client.correction.auteur.nom}`}
-                    </p>
-                    <p className="mt-1 break-words text-ink/85">« {b.client.correction.message} »</p>
-                    <p className="mt-1 text-muted">En attente du client.</p>
+                  <div className="mt-4">
+                    <CorrectionStatus
+                      correction={b.client.correction}
+                      nom={b.client.nom}
+                      afficherAuteur={user.role === "admin"}
+                      peutVerifier
+                      onValider={async () => {
+                        await apiRequest(`${baseCorrection}/valider`, { method: "POST" });
+                        majCorrection(null);
+                      }}
+                      onRedemander={async (message) => {
+                        const { correction } = await apiRequest(`${baseCorrection}/redemander`, { method: "POST", body: { message } });
+                        majCorrection({ ...b.client.correction, ...correction, statut: "demandee", changements: [] });
+                      }}
+                    >
+                      {b.client.aPieceIdentite && (
+                        <Button size="sm" variant="secondary" onClick={voirPiece}>
+                          <Eye className="size-4" aria-hidden="true" />
+                          Voir la pièce d'identité
+                        </Button>
+                      )}
+                    </CorrectionStatus>
                   </div>
                 )}
                 {b.client && (
                   <div className="mt-4 flex flex-wrap gap-2">
                     {/* Agence : ses réservations avec ce client ; admin : tout l'historique */}
                     <HistoriqueButton path={agence ? `/bookings/${b._id}/historique-client` : `/admin/users/${b.client._id}/historique`} />
-                    {agence && ["en_attente", "confirmee"].includes(b.statut) && (
+                    {agence && ["en_attente", "confirmee"].includes(b.statut) && b.client.correction?.statut !== "a_verifier" && (
                       <Button variant="secondary" size="sm" onClick={() => setModale("correction")}>
                         <MessageSquareWarning className="size-4" aria-hidden="true" />
                         {b.client.correction ? "Nouvelle demande de correction" : "Demander une correction"}
@@ -346,6 +379,9 @@ export default function BookingDetailPage() {
         description="Par exemple une photo floue ou un permis illisible. Seul l'administrateur peut poser le badge « vérifié »."
       >
         <CorrectionForm key={modale} onSubmit={demanderCorrection} onCancel={() => setModale("")} />
+      </Modal>
+      <Modal open={Boolean(piece)} onClose={fermerPiece} title={`Pièce d'identité de ${b.client?.nom || "ce client"}`} size="lg">
+        {piece && <img src={piece} alt={`Pièce d'identité de ${b.client?.nom}`} className="max-h-[70vh] w-full rounded-lg bg-ink/5 object-contain" />}
       </Modal>
     </>
   );

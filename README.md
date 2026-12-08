@@ -87,7 +87,7 @@ Les numéros de téléphone (+216 00 …) et de CIN (000003xx) du jeu de donnée
 
 ## Tests
 
-`backend/scripts/smoke-test.js` vérifie 90 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
+`backend/scripts/smoke-test.js` vérifie 103 comportements de l'API de bout en bout (droits de chaque rôle, profil obligatoire avant réservation, CIN masqué pour l'agence, reçu PDF, exports, notifications, journal…). À lancer **sur une base de test**, jamais sur la vraie :
 
 ```bash
 # terminal 1 : une API sur une base de test
@@ -114,10 +114,12 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | PUT | `/users/me/password` | connecté | `{ currentPassword, newPassword }`, vérifie le mot de passe actuel |
 | POST / DELETE | `/users/me/photo` | connecté | Photo de profil (multipart, champ `photo`, 3 Mo) |
 | POST | `/users/me/piece` | connecté | Photo de la pièce d'identité ou du permis (champ `piece`, 5 Mo), stockée dans le dossier privé |
-| POST | `/users/me/correction-faite` | connecté | L'utilisateur indique avoir fait la correction : bannière retirée, l'auteur de la demande (agence ou admins) notifié |
-| GET | `/users/:id/piece` | propriétaire ou admin | Lecture de la pièce (jamais mise en cache) |
+| POST | `/users/me/correction-faite` | connecté | L'utilisateur indique avoir corrigé (refusé s'il n'a rien modifié) : la demande passe « à vérifier » et son auteur est notifié |
+| GET | `/users/:id/piece` | propriétaire, admin, ou l'agence qui a une demande de correction ouverte | Lecture de la pièce (jamais mise en cache) |
 | PUT | `/users/:id/verify` | admin | `{ verified }` : badge « vérifié » (profil complet exigé) ; l'utilisateur est notifié dans les deux cas |
 | POST | `/users/:id/correction` | admin | `{ message }` : demande de correction, notifiée et affichée en bannière chez l'utilisateur |
+| POST | `/users/:id/correction/valider` | admin | Valide une correction « à vérifier » (la demande est close, l'utilisateur notifié) |
+| POST | `/users/:id/correction/redemander` | admin | `{ message }` : correction non conforme, nouvelle demande |
 
 ### Catalogue et voitures
 
@@ -143,6 +145,8 @@ Toutes les routes sont préfixées par `/api`. Réponses enveloppées (`{ car }`
 | GET | `/bookings/agence/calendrier?mois=AAAA-MM` | agence | Réservations du mois par voiture |
 | PATCH | `/bookings/:id/statut` | agence propriétaire | `{ statut: "confirmee" \| "refusee" }` |
 | POST | `/bookings/:id/correction` | agence | `{ message }` : demande de correction à son client (réservation en attente ou confirmée) |
+| POST | `/bookings/:id/correction/valider` | agence | Valide la correction qu'elle a demandée |
+| POST | `/bookings/:id/correction/redemander` | agence | `{ message }` : correction non conforme, nouvelle demande |
 | GET | `/bookings/:id/historique-client` | agence | PDF : historique du client de cette réservation, limité aux voitures de l'agence (CIN masqué) |
 | GET | `/bookings/export?format=csv\|pdf` | agence, admin | Export de la liste filtrée |
 

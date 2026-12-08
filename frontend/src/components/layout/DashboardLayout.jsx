@@ -1,7 +1,6 @@
 import { Suspense, startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Menu, MessageSquareWarning, Moon, PanelLeftClose, PanelLeftOpen, Sun, UserRoundPen, X } from "lucide-react";
-import toast from "react-hot-toast";
+import { Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun, UserRoundPen, X } from "lucide-react";
 import Sidebar from "./Sidebar";
 import NotificationBell from "./NotificationBell";
 import UserMenu from "./UserMenu";
@@ -9,9 +8,8 @@ import Skeleton from "../ui/Skeleton";
 import useAuth from "../../hooks/useAuth";
 import useNotificationCount from "../../hooks/useNotifications";
 import { ThemeContext } from "../../ThemeContext";
-import { apiRequest, getPreference, savePreference } from "../../lib/api";
-import { formatDate } from "../../lib/format";
-import Button from "../ui/Button";
+import { getPreference, savePreference } from "../../lib/api";
+import CorrectionBanner from "../CorrectionBanner";
 
 // Gabarit des espaces connectés (client, agence, admin) :
 //   barre latérale (bureau : fixe, réductible aux icônes ; téléphone : tiroir)
@@ -40,20 +38,7 @@ export default function DashboardLayout() {
     nonLuesAvant.current = nonLues;
   }, [nonLues, relireProfil]);
 
-  const [envoiCorrection, setEnvoiCorrection] = useState(false);
-  async function correctionFaite() {
-    setEnvoiCorrection(true);
-    try {
-      const demandeur = user.correction?.auteur?.role; // qui a demandé, pour le message de confirmation
-      const { user: u } = await apiRequest("/users/me/correction-faite", { method: "POST" });
-      updateUser(u);
-      toast.success(demandeur === "agence" ? "Merci ! L'agence est prévenue." : "Merci ! L'administrateur est prévenu et va revérifier votre profil.");
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setEnvoiCorrection(false);
-    }
-  }
+
 
   const handleLogout = () => {
     navigate("/accueil", { replace: true });
@@ -138,35 +123,8 @@ export default function DashboardLayout() {
         </header>
 
         <main id="contenu" tabIndex={-1} className="mx-auto w-full max-w-7xl px-4 py-6 outline-none sm:px-6 sm:py-8 lg:px-8">
-          {/* Demande de correction (admin ou agence) : reste affichée jusqu'à ce qu'elle soit traitée. */}
-          {user.correction && user.role !== "admin" && (
-            <div role="status" className="mb-6 flex flex-col gap-3 rounded-2xl border border-danger/35 bg-danger/8 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 gap-3">
-                <MessageSquareWarning className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="font-semibold">
-                    {user.correction.auteur?.role === "agence"
-                      ? `L'agence ${user.correction.auteur.nom} vous demande de corriger votre profil`
-                      : "L'administrateur vous demande de corriger votre profil"}
-                  </p>
-                  <p className="mt-1 text-sm break-words text-ink/85">« {user.correction.message} »</p>
-                  <p className="mt-1 text-xs text-muted">
-                    Envoyé le {formatDate(user.correction.date)}.{" "}
-                    {pathname === "/profil" ? "Faites la modification ci-dessous, puis cliquez sur « J'ai fait la correction »." : ""}
-                  </p>
-                </div>
-              </div>
-              {pathname === "/profil" ? (
-                <Button size="sm" className="shrink-0" loading={envoiCorrection} onClick={correctionFaite}>
-                  J'ai fait la correction
-                </Button>
-              ) : (
-                <Link to="/profil" className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-accent px-4 text-sm font-semibold text-on-accent hover:brightness-110">
-                  Corriger mon profil
-                </Link>
-              )}
-            </div>
-          )}
+          {/* Demande de correction (admin ou agence) : reste affichée jusqu'à ce qu'elle soit validée. */}
+          {user.correction && user.role !== "admin" && <CorrectionBanner user={user} surProfil={pathname === "/profil"} onUser={updateUser} />}
           {banniere && (
             <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-accent/40 bg-accent/10 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex gap-3">

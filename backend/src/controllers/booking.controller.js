@@ -9,7 +9,7 @@ import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
 import { masquerCin } from "../utils/cin.js";
 import { notifier } from "../utils/notify.js";
 import { journaliser } from "../utils/activity.js";
-import { demanderCorrection, ERREUR_MESSAGE, lireMessageCorrection } from "../utils/correction.js";
+import { correctionPublique, demanderCorrection, ERREUR_MESSAGE, lireMessageCorrection, redemanderCorrection, statutCorrection, validerCorrection } from "../utils/correction.js";
 import { envoyerRecu, envoyerCsv, envoyerExportPdf, prix, jour, STATUTS as STATUT_LIBELLES } from "../utils/documents.js";
 
 const MAX_JOURS = 90;
@@ -209,7 +209,7 @@ async function chargerAutorisee(id, user) {
   if (!isValidId(id)) return null;
   const booking = await Booking.findById(id)
     .populate({ path: "car", select: CAR_FIELDS, populate: { path: "owner", select: "nom telephone email photo verified" } })
-    .populate("client", "nom email telephone photo verified correction +cin");
+    .populate("client", "nom email telephone photo verified correction +cin +pieceIdentite");
   if (!booking) return null;
   if (user.role === "admin") return booking;
   if (user.role === "client" && String(booking.client?._id) === user.id) return booking;
@@ -236,7 +236,12 @@ export const getBooking = async (req, res) => {
       // Demande de correction en cours : l'agence ne voit que la sienne.
       const c = booking.client.correction;
       const visible = c?.message && (req.user.role !== "agence" || String(c.auteur?.id) === req.user.id);
-      data.client.correction = visible ? { message: c.message, date: c.date, auteur: { nom: c.auteur?.nom, role: c.auteur?.role } } : null;
+      data.client.correction = visible ? correctionPublique(c) : null;
+      // Le nom du fichier de la pièce ne sort jamais ; sa présence seulement, et pour l'agence
+      // uniquement pendant SA demande de correction (pour pouvoir la vérifier).
+      const aPiece = Boolean(booking.client.pieceIdentite);
+      delete data.client.pieceIdentite;
+      data.client.aPieceIdentite = req.user.role === "agence" ? Boolean(visible && aPiece) : aPiece;
     }
     res.json({ booking: data, avis, reclamations });
   } catch (err) {
@@ -282,7 +287,48 @@ export const requestClientCorrection = async (req, res) => {
     if (!client) return res.status(404).json({ message: "Le compte du client a été supprimé." });
 
     await demanderCorrection(req, client, message, { auteurNom: booking.car.owner?.nom || "Agence", booking: booking._id });
-    res.json({ correction: { message, date: client.correction.date, auteur: { nom: client.correction.auteur.nom, role: "agence" } } });
+    res.json({ correction: correctionPublique(client.correction) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// POST /api/bookings/:id/correction/valider             (agence)
+// POST /api/bookings/:id/correction/redemander { message } (agence)
+// L'agence vérifie la correction qu'ELLE a demandée, une fois le client l'ayant signalée faite.
+async function correctionDeLAgence(req, res) {
+  const booking = await chargerAutorisee(req.params.id, req.user);
+  if (!booking) return void res.status(404).json({ message: "Réservation introuvable." });
+  const client = await User.findById(booking.client?._id);
+  if (!client) return void res.status(404).json({ message: "Le compte du client a été supprimé." });
+  if (String(client.correction?.auteur?.id) !== req.user.id)
+    return void res.status(404).json({ message: "Aucune demande de correction de votre agence pour ce client." });
+  if (statutCorrection(client.correction) !== "a_verifier")
+    return void res.status(400).json({ message: "Le client n'a pas encore indiqué avoir corrigé son profil." });
+  return client;
+}
+
+export const validateClientCorrection = async (req, res) => {
+  try {
+    const client = await correctionDeLAgence(req, res);
+    if (!client) return;
+    await validerCorrection(req, client);
+    res.json({ correction: null });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+export const rejectClientCorrection = async (req, res) => {
+  try {
+    const message = lireMessageCorrection(req.body);
+    if (!message) return res.status(400).json({ message: ERREUR_MESSAGE });
+    const client = await correctionDeLAgence(req, res);
+    if (!client) return;
+    await redemanderCorrection(req, client, message);
+    res.json({ correction: correctionPublique(client.correction) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
