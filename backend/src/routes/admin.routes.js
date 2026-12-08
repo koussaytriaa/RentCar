@@ -11,7 +11,7 @@ import {
   getAdminBookings,
   getActivity,
 } from "../controllers/admin.controller.js";
-import { getClientHistoryAdmin } from "../controllers/history.controller.js";
+import { getUserHistoryAdmin } from "../controllers/history.controller.js";
 
 const router = express.Router();
 
@@ -26,7 +26,7 @@ router.delete("/cars/:id", deleteCar);
 router.get("/users", getUsers);
 router.patch("/users/:id/suspension", setUserSuspension);
 router.delete("/users/:id", deleteUser);
-router.get("/users/:id/historique", getClientHistoryAdmin); // PDF
+router.get("/users/:id/historique", getUserHistoryAdmin); // PDF
 
 router.get("/bookings", getAdminBookings);
 router.get("/activity", getActivity);

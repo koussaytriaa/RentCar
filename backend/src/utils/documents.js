@@ -312,34 +312,63 @@ function tuiles(doc, y, chiffres) {
   return y + 74;
 }
 
-// client : User (+cin) ; bookings peuplés (car + car.owner.nom) ; avis peuplés (car) ;
-// reclamations peuplées (booking.car) et journal : admin seulement.
-// agence : { nom } quand c'est une agence qui télécharge → vue limitée et CIN masqué.
-export async function envoyerHistorique(res, { client, bookings, avis, reclamations = [], journal = [], agence = null }) {
+// Début commun aux historiques : document A4, en-tête, nom et e-mail du compte.
+function debutHistorique(user, titre, etabliPar) {
   const doc = new PDFDocument({
     size: "A4",
     margin: 50,
     bufferPages: true, // pour numéroter les pages à la fin (« Page 2 / 3 »)
-    info: { Title: `Historique - ${client.nom}`, Author: "RentCar" },
+    info: { Title: `${titre} - ${user.nom}`, Author: "RentCar" },
   });
-
-  // En-tête
   logo(doc, X0, 45);
-  doc.font("Helvetica-Bold").fontSize(18).fillColor(NUIT).text("Historique client", 300, 48, { width: 245, align: "right" });
+  doc.font("Helvetica-Bold").fontSize(18).fillColor(NUIT).text(titre, 300, 48, { width: 245, align: "right" });
   doc.font("Helvetica").fontSize(10).fillColor(GRIS)
     .text(`Généré le ${propre(dateHeure.format(new Date()))}`, 300, 72, { width: 245, align: "right" })
-    .text(agence ? `Établi par ${agence.nom}` : "Établi par l'administration RentCar", 300, 86, { width: 245, align: "right" });
+    .text(etabliPar, 300, 86, { width: 245, align: "right" });
   doc.moveTo(X0, 115).lineTo(545, 115).lineWidth(2).strokeColor(AMBRE).stroke();
+  doc.font("Helvetica-Bold").fontSize(16).fillColor(NUIT).text(propre(user.nom), X0, 132);
+  doc.font("Helvetica").fontSize(10).fillColor(GRIS).text(propre(user.email), X0, 153);
+  return doc;
+}
 
-  // Client
-  doc.font("Helvetica-Bold").fontSize(16).fillColor(NUIT).text(propre(client.nom), X0, 132);
-  doc.font("Helvetica").fontSize(10).fillColor(GRIS).text(propre(client.email), X0, 153);
-  const etat = client.suspendu ? "Suspendu" : client.verified ? "Vérifié" : client.profileComplete ? "À vérifier" : "Profil incomplet";
+// Pied de page sur chaque page (confidentialité + numéro), puis envoi.
+// « Yasmine Ben Ali » → historique-yasmine-ben-ali-2026-12-08.pdf
+async function finHistorique(res, doc, user) {
+  const pages = doc.bufferedPageRange();
+  for (let i = 0; i < pages.count; i++) {
+    doc.switchToPage(pages.start + i);
+    doc.page.margins.bottom = 0; // écrire sous la marge sans créer de page
+    doc.moveTo(X0, 795).lineTo(545, 795).lineWidth(0.5).strokeColor("#dfe3ea").stroke();
+    doc.font("Helvetica").fontSize(8).fillColor(GRIS)
+      .text(propre(`Historique de ${user.nom} - document confidentiel, usage interne`), X0, 802, { width: 400, lineBreak: false })
+      .text(`Page ${i + 1} / ${pages.count}`, 445, 802, { width: 100, align: "right", lineBreak: false });
+  }
+  const slug = user.nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  await envoyerPdf(res, doc, `historique-${slug || "compte"}-${today().toISOString().slice(0, 10)}.pdf`);
+}
+
+const etatCompte = (u) => (u.suspendu ? "Suspendu" : u.verified ? "Vérifié" : u.profileComplete ? "À vérifier" : "Profil incomplet");
+
+// Journal d'un compte : ce qu'il a fait et ce qui a été fait sur lui (60 dernières lignes).
+function sectionJournal(doc, y, journal) {
+  y = titreSection(doc, y, "Activité du compte", journal.length >= 60 ? "60 dernières actions" : "");
+  return tableau(doc, y, [
+    { titre: "Date", largeur: 85, valeur: (l) => dateHeure.format(l.createdAt) },
+    { titre: "Par", largeur: 110, valeur: (l) => l.nomActeur },
+    { titre: "Action", largeur: 300, valeur: (l) => l.description },
+  ], journal, "Aucune activité enregistrée.");
+}
+
+// client : User (+cin) ; bookings peuplés (car + car.owner.nom) ; avis peuplés (car) ;
+// reclamations peuplées (booking.car) et journal : admin seulement.
+// agence : { nom } quand c'est une agence qui télécharge → vue limitée et CIN masqué.
+export async function envoyerHistorique(res, { client, bookings, avis, reclamations = [], journal = [], agence = null }) {
+  const doc = debutHistorique(client, "Historique client", agence ? `Établi par ${agence.nom}` : "Établi par l'administration RentCar");
   const lignes = [
     ["Téléphone", client.telephone],
     ["CIN", agence ? masquerCin(client.cin) : client.cin],
     ["Client depuis", jour(client.createdAt)],
-    ["Compte", etat],
+    ["Compte", etatCompte(client)],
   ];
   if (!agence) {
     lignes.push(["Adresse", client.adresse]);
@@ -399,27 +428,84 @@ export async function envoyerHistorique(res, { client, bookings, avis, reclamati
       { titre: "Réponse de RentCar", largeur: 147, valeur: (r) => r.reponse || "-" },
     ], reclamations, "Aucune réclamation.");
 
-    // Journal : actions du client et actions faites sur son compte (connexions exclues).
-    y = titreSection(doc, y, "Activité du compte", journal.length >= 60 ? "60 dernières actions" : "");
-    tableau(doc, y, [
-      { titre: "Date", largeur: 85, valeur: (l) => dateHeure.format(l.createdAt) },
-      { titre: "Par", largeur: 110, valeur: (l) => l.nomActeur },
-      { titre: "Action", largeur: 300, valeur: (l) => l.description },
-    ], journal, "Aucune activité enregistrée.");
+    sectionJournal(doc, y, journal);
   }
 
-  // Pied de page sur chaque page : confidentialité + numéro.
-  const pages = doc.bufferedPageRange();
-  for (let i = 0; i < pages.count; i++) {
-    doc.switchToPage(pages.start + i);
-    doc.page.margins.bottom = 0; // écrire sous la marge sans créer de page
-    doc.moveTo(X0, 795).lineTo(545, 795).lineWidth(0.5).strokeColor("#dfe3ea").stroke();
-    doc.font("Helvetica").fontSize(8).fillColor(GRIS)
-      .text(propre(`Historique de ${client.nom} - document confidentiel, usage interne`), X0, 802, { width: 400, lineBreak: false })
-      .text(`Page ${i + 1} / ${pages.count}`, 445, 802, { width: 100, align: "right", lineBreak: false });
-  }
+  await finHistorique(res, doc, client);
+}
 
-  // « Yasmine Ben Ali » → historique-yasmine-ben-ali-2026-12-08.pdf
-  const slug = client.nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  await envoyerPdf(res, doc, `historique-${slug || "client"}-${today().toISOString().slice(0, 10)}.pdf`);
+// Historique d'une agence (admin seulement) : ses voitures, les réservations reçues
+// (quel client, quand, pour quelle voiture), les avis et réclamations, l'activité du compte.
+// cars : ses voitures ; bookings peuplés (car + client) ; avis peuplés (car + client) ;
+// reclamations peuplées (client + booking.car) ; journal : ActivityLog.
+const ANNONCE = { approuvee: "En ligne", en_attente: "À valider", refusee: "Refusée" };
+
+export async function envoyerHistoriqueAgence(res, { agence, cars, bookings, avis, reclamations, journal }) {
+  const doc = debutHistorique(agence, "Historique agence", "Établi par l'administration RentCar");
+
+  let y = identite(doc, 178, [
+    ["Téléphone", agence.telephone],
+    ["CIN du gérant", agence.cin],
+    ["Registre de commerce", agence.registreCommerce],
+    ["Compte", etatCompte(agence)],
+    ["Adresse", agence.adresse],
+    ["Agence depuis", jour(agence.createdAt)],
+  ]);
+
+  // Chiffres clés
+  const confirmees = bookings.filter((b) => b.statut === "confirmee");
+  const enLigne = cars.filter((c) => c.statut === "approuvee").length;
+  y = tuiles(doc, y, [
+    ["Voitures", `${cars.length} (${enLigne} en ligne)`],
+    ["Réservations reçues", String(bookings.length)],
+    ["Chiffre d'affaires", prix(confirmees.reduce((s, b) => s + b.prixTotal, 0))],
+    ["Note moyenne", avis.length ? `${(avis.reduce((s, a) => s + a.note, 0) / avis.length).toFixed(1).replace(".", ",")} / 5` : "-"],
+  ]);
+
+  // Voitures, avec leur activité
+  const parVoiture = (car) => bookings.filter((b) => String(b.car?._id) === String(car._id));
+  y = titreSection(doc, y, "Voitures");
+  y = tableau(doc, y, [
+    { titre: "Voiture", largeur: 140, valeur: (c) => `${c.marque} ${c.modele} (${c.annee})` },
+    { titre: "Ville", largeur: 80, valeur: (c) => c.ville },
+    { titre: "Prix / jour", largeur: 65, valeur: (c) => prix(c.prixParJour), align: "right" },
+    { titre: "Annonce", largeur: 65, valeur: (c) => ANNONCE[c.statut] },
+    { titre: "Réservations", largeur: 65, valeur: (c) => String(parVoiture(c).length), align: "right" },
+    { titre: "Chiffre d'aff.", largeur: 80, valeur: (c) => prix(parVoiture(c).filter((b) => b.statut === "confirmee").reduce((s, b) => s + b.prixTotal, 0)), align: "right" },
+  ], cars, "Aucune voiture.");
+
+  // Réservations reçues : qui a réservé, quand (date et heure de la demande), quoi.
+  y = titreSection(doc, y, "Réservations reçues", "La plus récente en premier");
+  y = tableau(doc, y, [
+    { titre: "Demandée le", largeur: 78, valeur: (b) => dateHeure.format(b.createdAt) },
+    { titre: "Client", largeur: 92, valeur: (b) => b.client?.nom || "Compte supprimé" },
+    { titre: "Voiture", largeur: 95, valeur: (b) => voiture(b.car) },
+    { titre: "Période", largeur: 110, valeur: (b) => `${jourCourt(b.dateDebut)} - ${jourCourt(b.dateFin)}` },
+    { titre: "Total", largeur: 60, valeur: (b) => prix(b.prixTotal), align: "right" },
+    { titre: "Statut", largeur: 60, valeur: statutLisible },
+  ], bookings, "Aucune réservation reçue.");
+
+  // Avis reçus
+  y = titreSection(doc, y, "Avis reçus");
+  y = tableau(doc, y, [
+    { titre: "Date", largeur: 58, valeur: (a) => jourCourt(a.createdAt) },
+    { titre: "Client", largeur: 90, valeur: (a) => a.client?.nom || "Compte supprimé" },
+    { titre: "Voiture", largeur: 95, valeur: (a) => voiture(a.car) },
+    { titre: "Note", largeur: 40, valeur: (a) => `${a.note} / 5` },
+    { titre: "Commentaire", largeur: 212, valeur: (a) => a.commentaire || "-" },
+  ], avis, "Aucun avis reçu.");
+
+  // Réclamations des clients sur ses locations
+  y = titreSection(doc, y, "Réclamations sur ses locations");
+  y = tableau(doc, y, [
+    { titre: "Date", largeur: 58, valeur: (r) => jourCourt(r.createdAt) },
+    { titre: "Client", largeur: 80, valeur: (r) => r.client?.nom || "Compte supprimé" },
+    { titre: "Voiture", largeur: 80, valeur: (r) => voiture(r.booking?.car) },
+    { titre: "Statut", largeur: 47, valeur: (r) => (r.statut === "resolue" ? "Résolue" : "Ouverte") },
+    { titre: "Message", largeur: 115, valeur: (r) => r.message },
+    { titre: "Réponse de RentCar", largeur: 115, valeur: (r) => r.reponse || "-" },
+  ], reclamations, "Aucune réclamation.");
+
+  sectionJournal(doc, y, journal);
+  await finHistorique(res, doc, agence);
 }

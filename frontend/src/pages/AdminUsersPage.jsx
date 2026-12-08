@@ -202,8 +202,8 @@ export default function AdminUsersPage() {
                 </div>
                 <p className="text-sm text-muted">Inscrit le {formatDate(d.createdAt)}</p>
               </div>
-              {/* Réservations, avis, réclamations et activité du compte, en un document */}
-              {d.role === "client" && <HistoriqueButton path={`/admin/users/${d._id}/historique`} className="ml-auto shrink-0" />}
+              {/* Client : ses réservations, avis, réclamations… ; agence : voitures, réservations reçues, avis… */}
+              {d.role !== "admin" && <HistoriqueButton path={`/admin/users/${d._id}/historique`} className="ml-auto shrink-0" />}
             </div>
 
             <dl>

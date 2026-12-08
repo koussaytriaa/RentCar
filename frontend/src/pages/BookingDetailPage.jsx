@@ -314,7 +314,15 @@ export default function BookingDetailPage() {
                 )}
               </div>
             )}
-            {!agence && <Personne titre="Agence" personne={b.car?.owner} />}
+            {!agence && (
+              <div>
+                <Personne titre="Agence" personne={b.car?.owner} />
+                {/* Admin : historique complet de l'agence (voitures, réservations reçues, avis…) */}
+                {user.role === "admin" && b.car?.owner && (
+                  <HistoriqueButton path={`/admin/users/${b.car.owner._id}/historique`} className="mt-4" />
+                )}
+              </div>
+            )}
           </section>
         </div>
       </div>

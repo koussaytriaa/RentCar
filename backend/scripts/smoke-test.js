@@ -167,7 +167,9 @@ async function main() {
   f = await api(`/admin/users/${samiId}/historique`, { token: admin.token, brut: true });
   verifier(f.status === 200 && f.buffer.subarray(0, 4).toString() === "%PDF", "admin : historique complet en PDF");
   f = await api(`/admin/users/${atlas.user.id}/historique`, { token: admin.token, brut: true });
-  verifier(f.status === 400, "admin : pas d'historique client pour une agence → 400");
+  verifier(f.status === 200 && f.buffer.subarray(0, 4).toString() === "%PDF", "admin : historique d'une agence en PDF");
+  f = await api(`/admin/users/${admin.user.id}/historique`, { token: admin.token, brut: true });
+  verifier(f.status === 400, "admin : pas d'historique pour un administrateur → 400");
   f = await api(`/admin/users/${samiId}/historique`, { token: atlas.token, brut: true });
   verifier(f.status === 403, "route admin interdite à une agence → 403");
   f = await api(`/bookings/${resa._id}/historique-client`, { token: atlas.token, brut: true });
