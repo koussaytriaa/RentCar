@@ -1,10 +1,20 @@
-import Booking, { ACTIVE_STATUTS } from "../models/Booking.js";
+import Booking, { ACTIVE_STATUTS, BOOKING_STATUTS, numeroDeRecu } from "../models/Booking.js";
 import Car from "../models/Car.js";
+import User from "../models/User.js";
+import Review from "../models/Review.js";
+import Complaint from "../models/Complaint.js";
 import { isValidId, parseDay, today, daysBetween } from "../utils/validate.js";
 import { filtreCatalogue } from "../utils/catalogue.js";
+import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
+import { masquerCin } from "../utils/cin.js";
+import { notifier } from "../utils/notify.js";
+import { journaliser } from "../utils/activity.js";
+import { envoyerRecu, envoyerCsv, envoyerExportPdf, prix, jour, STATUTS as STATUT_LIBELLES } from "../utils/documents.js";
 
 const MAX_JOURS = 90;
-const CAR_FIELDS = "marque modele images ville prixParJour carburant boite";
+const MAX_EXPORT = 5000;
+const CAR_FIELDS = "marque modele images ville prixParJour carburant boite owner";
+const TRIABLES = ["createdAt", "dateDebut", "prixTotal", "statut"];
 
 // Vérifie l'entrée et renvoie { error } ou { debut, fin, jours }.
 function validateBookingInput({ car, dateDebut, dateFin }) {
@@ -19,11 +29,47 @@ function validateBookingInput({ car, dateDebut, dateFin }) {
   return { debut, fin, jours };
 }
 
+// Ce qu'une agence voit de son client : CIN masqué (12****78), jamais en clair.
+export const clientPourAgence = (c) =>
+  c && {
+    _id: c._id,
+    nom: c.nom,
+    email: c.email,
+    telephone: c.telephone,
+    photo: c.photo,
+    verified: c.verified,
+    cin: masquerCin(c.cin),
+  };
+
+// Nombre de réservations par statut (pastilles de filtre « Confirmées (3) »).
+async function compterParStatut(filtre) {
+  const rows = await Booking.aggregate([{ $match: filtre }, { $group: { _id: "$statut", n: { $sum: 1 } } }]);
+  const compteurs = Object.fromEntries(BOOKING_STATUTS.map((s) => [s, 0]));
+  for (const r of rows) compteurs[r._id] = r.n;
+  compteurs.tous = rows.reduce((s, r) => s + r.n, 0);
+  return compteurs;
+}
+
+// ?statut=confirmee → filtre ; renvoie une erreur si le statut est inconnu.
+function filtreStatut(statut) {
+  if (statut === undefined || statut === "") return {};
+  if (!BOOKING_STATUTS.includes(statut)) return null;
+  return { statut };
+}
+
 // ---------- Client ----------
 
 // POST /api/bookings  { car, dateDebut, dateFin }
 export const createBooking = async (req, res) => {
   try {
+    // Profil incomplet (photo + CIN) → réservation refusée avec un message clair.
+    const moi = await User.findById(req.user.id).select("nom profileComplete");
+    if (!moi?.profileComplete)
+      return res.status(403).json({
+        message: "Complétez votre profil (photo et numéro de CIN) avant de réserver.",
+        code: "PROFIL_INCOMPLET",
+      });
+
     const { error, debut, fin, jours } = validateBookingInput(req.body);
     if (error) return res.status(400).json({ message: error });
 
@@ -47,6 +93,7 @@ export const createBooking = async (req, res) => {
       dateDebut: debut,
       dateFin: fin,
       prixTotal: jours * car.prixParJour,
+      historique: [{ statut: "en_attente", par: "client" }],
     });
 
     // Deux demandes simultanées peuvent toutes deux passer la vérification ci-dessus
@@ -64,6 +111,24 @@ export const createBooking = async (req, res) => {
       return res.status(409).json({ message: "Cette voiture est déjà réservée sur ces dates." });
     }
 
+    // Confirmation in-app pour le client, alerte pour l'agence, ligne de journal.
+    const voiture = `${car.marque} ${car.modele}`;
+    await Promise.all([
+      notifier(req.user.id, {
+        type: "reservation",
+        titre: "Demande de réservation envoyée",
+        message: `${voiture}, du ${jour(debut)} au ${jour(fin)} (${prix(booking.prixTotal)}). L'agence va répondre.`,
+        lien: `/client/reservations/${booking._id}`,
+      }),
+      notifier(car.owner, {
+        type: "reservation",
+        titre: "Nouvelle demande de réservation",
+        message: `${moi.nom} souhaite louer ${voiture} du ${jour(debut)} au ${jour(fin)}.`,
+        lien: `/agence/reservations?statut=en_attente`,
+      }),
+      journaliser(req, "reservation.creee", `a demandé ${voiture} (${jours} j)`, { type: "booking", id: booking._id }),
+    ]);
+
     await booking.populate("car", CAR_FIELDS);
     res.status(201).json({ booking });
   } catch (err) {
@@ -72,13 +137,26 @@ export const createBooking = async (req, res) => {
   }
 };
 
-// GET /api/bookings/mine
+// GET /api/bookings/mine?statut&q&page&limit&sort
 export const getMyBookings = async (req, res) => {
   try {
-    const bookings = await Booking.find({ client: req.user.id })
-      .sort({ createdAt: -1 })
-      .populate({ path: "car", select: CAR_FIELDS, populate: { path: "owner", select: "nom telephone" } });
-    res.json({ bookings });
+    const parStatut = filtreStatut(req.query.statut);
+    if (!parStatut) return res.status(400).json({ message: "Statut invalide." });
+
+    const base = { client: req.user.id };
+    const filtre = { ...base, ...parStatut };
+    // Recherche sur la marque ou le modèle de la voiture.
+    const q = lireRecherche(req.query);
+    if (q) filtre.car = { $in: await Car.find({ $or: [{ marque: q }, { modele: q }] }).distinct("_id") };
+
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const [{ items, total, page, pages }, compteurs] = await Promise.all([
+      paginer(Booking, filtre, pagination, (query) =>
+        query.populate({ path: "car", select: CAR_FIELDS, populate: { path: "owner", select: "nom telephone" } })
+      ),
+      compterParStatut(base),
+    ]);
+    res.json({ bookings: items, total, page, pages, compteurs });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -100,8 +178,21 @@ export const cancelBooking = async (req, res) => {
       return res.status(400).json({ message: "Impossible d'annuler une location déjà commencée." });
 
     booking.statut = "annulee";
+    booking.historique.push({ statut: "annulee", par: "client" });
     await booking.save();
     await booking.populate("car", CAR_FIELDS);
+
+    const voiture = booking.car ? `${booking.car.marque} ${booking.car.modele}` : "une voiture";
+    await Promise.all([
+      booking.car &&
+        notifier(booking.car.owner, {
+          type: "reservation",
+          titre: "Réservation annulée par le client",
+          message: `La location de ${voiture} du ${jour(booking.dateDebut)} est annulée.`,
+          lien: "/agence/reservations",
+        }),
+      journaliser(req, "reservation.annulee", `a annulé sa réservation de ${voiture}`, { type: "booking", id: booking._id }),
+    ]);
     res.json({ booking });
   } catch (err) {
     console.error(err);
@@ -109,17 +200,101 @@ export const cancelBooking = async (req, res) => {
   }
 };
 
+// ---------- Détail et reçu (client, agence ou admin) ----------
+
+// Charge une réservation que l'utilisateur connecté a le droit de voir, sinon null :
+// le client voit les siennes, l'agence celles de ses voitures, l'admin toutes.
+async function chargerAutorisee(id, user) {
+  if (!isValidId(id)) return null;
+  const booking = await Booking.findById(id)
+    .populate({ path: "car", select: CAR_FIELDS, populate: { path: "owner", select: "nom telephone email photo verified" } })
+    .populate("client", "nom email telephone photo verified +cin");
+  if (!booking) return null;
+  if (user.role === "admin") return booking;
+  if (user.role === "client" && String(booking.client?._id) === user.id) return booking;
+  if (user.role === "agence" && booking.car && String(booking.car.owner?._id) === user.id) return booking;
+  return null;
+}
+
+// GET /api/bookings/:id → { booking, avis, reclamations }
+export const getBooking = async (req, res) => {
+  try {
+    const booking = await chargerAutorisee(req.params.id, req.user);
+    if (!booking) return res.status(404).json({ message: "Réservation introuvable." });
+
+    const [avis, reclamations] = await Promise.all([
+      Review.findOne({ booking: booking._id }).select("note commentaire createdAt"),
+      Complaint.find({ booking: booking._id }).sort({ createdAt: -1 }).select("message statut reponse createdAt"),
+    ]);
+
+    const data = booking.toJSON();
+    // CIN du client : en clair pour lui-même et l'admin, masqué pour l'agence.
+    if (data.client) {
+      data.client.cin =
+        req.user.role === "agence" ? masquerCin(booking.client.cin) : booking.client.cin || "";
+    }
+    res.json({ booking: data, avis, reclamations });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// GET /api/bookings/:id/receipt → PDF « Reçu de réservation » (réservation confirmée uniquement).
+export const getReceipt = async (req, res) => {
+  try {
+    const booking = await chargerAutorisee(req.params.id, req.user);
+    if (!booking) return res.status(404).json({ message: "Réservation introuvable." });
+    if (booking.statut !== "confirmee")
+      return res.status(400).json({ message: "Le reçu est disponible une fois la réservation confirmée." });
+
+    // Anciennes réservations confirmées avant l'ajout des reçus : numéro attribué maintenant.
+    if (!booking.numeroRecu) {
+      booking.numeroRecu = numeroDeRecu(booking);
+      await Booking.updateOne({ _id: booking._id }, { $set: { numeroRecu: booking.numeroRecu } });
+    }
+    await envoyerRecu(res, booking);
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
 // ---------- Agence ----------
 
-// GET /api/bookings/agence : réservations portant sur les voitures de l'agence.
+// Identifiants des voitures de l'agence connectée.
+const mesVoitures = (agenceId) => Car.find({ owner: agenceId }).distinct("_id");
+
+// Recherche « Karim » ou « Polo » : nom/e-mail du client, ou marque/modèle de la voiture.
+async function filtreRecherche(q, carIds) {
+  const [clients, cars] = await Promise.all([
+    User.find({ $or: [{ nom: q }, { email: q }] }).distinct("_id"),
+    Car.find({ ...(carIds && { _id: { $in: carIds } }), $or: [{ marque: q }, { modele: q }] }).distinct("_id"),
+  ]);
+  return { $or: [{ client: { $in: clients } }, { car: { $in: cars } }, { numeroRecu: q }] };
+}
+
+// GET /api/bookings/agence?statut&q&page&limit&sort : réservations des voitures de l'agence.
 export const getAgencyBookings = async (req, res) => {
   try {
-    const carIds = await Car.find({ owner: req.user.id }).distinct("_id");
-    const bookings = await Booking.find({ car: { $in: carIds } })
-      .sort({ createdAt: -1 })
-      .populate("car", CAR_FIELDS)
-      .populate("client", "nom email telephone");
-    res.json({ bookings });
+    const parStatut = filtreStatut(req.query.statut);
+    if (!parStatut) return res.status(400).json({ message: "Statut invalide." });
+
+    const carIds = await mesVoitures(req.user.id);
+    const base = { car: { $in: carIds } };
+    const filtre = { ...base, ...parStatut };
+    const q = lireRecherche(req.query);
+    if (q) Object.assign(filtre, await filtreRecherche(q, carIds));
+
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const [{ items, total, page, pages }, compteurs] = await Promise.all([
+      paginer(Booking, filtre, pagination, (query) =>
+        query.populate("car", CAR_FIELDS).populate("client", "nom email telephone photo verified +cin")
+      ),
+      compterParStatut(base),
+    ]);
+    const bookings = items.map((b) => ({ ...b.toJSON(), client: clientPourAgence(b.client) }));
+    res.json({ bookings, total, page, pages, compteurs });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -135,7 +310,7 @@ export const updateBookingStatus = async (req, res) => {
     if (!["confirmee", "refusee"].includes(statut))
       return res.status(400).json({ message: "Statut invalide : confirmee ou refusee attendu." });
 
-    const booking = await Booking.findById(id).populate("car", "owner");
+    const booking = await Booking.findById(id).populate("car", "owner marque modele");
     // Réservation d'une voiture d'une autre agence → 404 (on ne révèle pas qu'elle existe).
     if (!booking || !booking.car || booking.car.owner.toString() !== req.user.id)
       return res.status(404).json({ message: "Réservation introuvable." });
@@ -156,17 +331,102 @@ export const updateBookingStatus = async (req, res) => {
       });
       if (conflit)
         return res.status(409).json({ message: "Une location confirmée occupe déjà ces dates." });
+      booking.numeroRecu = numeroDeRecu(booking);
     }
 
     booking.statut = statut;
+    booking.historique.push({ statut, par: "agence" });
     await booking.save();
+
+    const voiture = `${booking.car.marque} ${booking.car.modele}`;
+    const confirmee = statut === "confirmee";
+    await Promise.all([
+      notifier(booking.client, {
+        type: "reservation",
+        titre: confirmee ? "Réservation confirmée" : "Réservation refusée",
+        message: confirmee
+          ? `${voiture} est à vous du ${jour(booking.dateDebut)} au ${jour(booking.dateFin)}. Votre reçu PDF est disponible.`
+          : `L'agence n'a pas pu accepter votre demande pour ${voiture}. Essayez d'autres dates ou une autre voiture.`,
+        lien: `/client/reservations/${booking._id}`,
+      }),
+      journaliser(req, `reservation.${statut}`, `a ${confirmee ? "confirmé" : "refusé"} une réservation de ${voiture}`, {
+        type: "booking",
+        id: booking._id,
+      }),
+    ]);
+
     await booking.populate([
       { path: "car", select: CAR_FIELDS },
-      { path: "client", select: "nom email telephone" },
+      { path: "client", select: "nom email telephone photo verified +cin" },
     ]);
-    res.json({ booking });
+    res.json({ booking: { ...booking.toJSON(), client: clientPourAgence(booking.client) } });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// GET /api/bookings/agence/calendrier?mois=2026-12
+// Voitures de l'agence + réservations actives qui touchent ce mois.
+export const getAgencyCalendar = async (req, res) => {
+  try {
+    const mois = typeof req.query.mois === "string" && /^\d{4}-\d{2}$/.test(req.query.mois)
+      ? req.query.mois
+      : today().toISOString().slice(0, 7);
+    const debut = parseDay(`${mois}-01`);
+    if (!debut) return res.status(400).json({ message: "Mois invalide (format AAAA-MM)." });
+    const fin = new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + 1, 1));
+
+    const cars = await Car.find({ owner: req.user.id }).sort({ marque: 1, modele: 1 }).select("marque modele images statut ville");
+    const bookings = await Booking.find({
+      car: { $in: cars.map((c) => c._id) },
+      statut: { $in: ACTIVE_STATUTS },
+      dateDebut: { $lt: fin },
+      dateFin: { $gt: debut },
+    })
+      .select("car client dateDebut dateFin statut prixTotal")
+      .populate("client", "nom");
+    res.json({ mois, cars, bookings });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// ---------- Export (agence : ses réservations, admin : toutes) ----------
+
+// GET /api/bookings/export?format=csv|pdf&statut=&q=
+export const exportBookings = async (req, res) => {
+  try {
+    const format = req.query.format === "pdf" ? "pdf" : "csv";
+    const parStatut = filtreStatut(req.query.statut);
+    if (!parStatut) return res.status(400).json({ message: "Statut invalide." });
+
+    const agence = req.user.role === "agence";
+    const carIds = agence ? await mesVoitures(req.user.id) : null;
+    const filtre = { ...(agence && { car: { $in: carIds } }), ...parStatut };
+    const q = lireRecherche(req.query);
+    if (q) Object.assign(filtre, await filtreRecherche(q, carIds));
+
+    const bookings = await Booking.find(filtre)
+      .sort({ createdAt: -1 })
+      .limit(MAX_EXPORT)
+      .populate("car", "marque modele ville")
+      .populate("client", "nom email");
+
+    const date = today().toISOString().slice(0, 10);
+    const nomFichier = `reservations-${date}.${format}`;
+    await journaliser(req, "reservation.export", `a exporté ${bookings.length} réservation(s) en ${format.toUpperCase()}`);
+
+    if (format === "csv") return envoyerCsv(res, bookings, nomFichier);
+    const moi = await User.findById(req.user.id).select("nom");
+    envoyerExportPdf(res, bookings, {
+      titre: agence ? `Réservations - ${moi?.nom || "Agence"}` : "Réservations - toutes les agences",
+      sousTitre: `Exporté le ${jour(new Date())}${parStatut.statut ? ` - statut : ${STATUT_LIBELLES[parStatut.statut]}` : ""}`,
+      nomFichier,
+    });
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ message: "Erreur serveur." });
   }
 };

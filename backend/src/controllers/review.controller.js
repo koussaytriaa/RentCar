@@ -3,6 +3,12 @@ import Booking from "../models/Booking.js";
 import Car from "../models/Car.js";
 import { isValidId, today } from "../utils/validate.js";
 import { filtreCatalogue } from "../utils/catalogue.js";
+import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
+import { notifier } from "../utils/notify.js";
+import { journaliser } from "../utils/activity.js";
+import User from "../models/User.js";
+
+const TRIABLES = ["createdAt", "note"];
 
 const MAX_COMMENTAIRE = 500;
 const AVIS_PAR_PAGE = 50;
@@ -34,7 +40,7 @@ export const getCarReviews = async (req, res) => {
         .sort({ createdAt: -1 })
         .limit(AVIS_PAR_PAGE)
         .select("note commentaire createdAt client")
-        .populate("client", "nom"),
+        .populate("client", "nom photo"),
       Review.statsParVoiture([car._id]),
     ]);
     const { moyenne = 0, nombre = 0 } = stats.get(String(car._id)) || {};
@@ -77,7 +83,16 @@ export const createReview = async (req, res) => {
       note: req.body.note,
       commentaire: (req.body.commentaire || "").trim(),
     });
-    await review.populate("car", CAR_FIELDS);
+    await review.populate("car", `${CAR_FIELDS} owner`);
+    await Promise.all([
+      notifier(review.car.owner, {
+        type: "avis",
+        titre: `Nouvel avis : ${review.note}/5`,
+        message: `${review.car.marque} ${review.car.modele}${review.commentaire ? ` - « ${review.commentaire.slice(0, 100)} »` : ""}`,
+        lien: "/agence/avis",
+      }),
+      journaliser(req, "avis.cree", `a noté ${review.car.marque} ${review.car.modele} ${review.note}/5`, { type: "review", id: review._id }),
+    ]);
     res.status(201).json({ review });
   } catch (err) {
     // Deux envois simultanés : l'index unique sur booking refuse le second.
@@ -88,13 +103,25 @@ export const createReview = async (req, res) => {
   }
 };
 
-// GET /api/reviews/mine
+// GET /api/reviews/mine?page&limit&sort → { reviews, total, page, pages, aNoter }
 export const getMyReviews = async (req, res) => {
   try {
-    const reviews = await Review.find({ client: req.user.id })
-      .sort({ createdAt: -1 })
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const [{ items, total, page, pages }, dejaNotees] = await Promise.all([
+      paginer(Review, { client: req.user.id }, pagination, (q) => q.populate("car", CAR_FIELDS)),
+      Review.find({ client: req.user.id }).distinct("booking"),
+    ]);
+    // Locations terminées pas encore notées (bloc « À noter » de la page Mes avis).
+    const aNoter = await Booking.find({
+      client: req.user.id,
+      statut: "confirmee",
+      dateFin: { $lte: today() },
+      _id: { $nin: dejaNotees },
+    })
+      .sort({ dateFin: -1 })
+      .limit(6)
       .populate("car", CAR_FIELDS);
-    res.json({ reviews });
+    res.json({ reviews: items, total, page, pages, aNoter: aNoter.filter((b) => b.car) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -113,6 +140,15 @@ export const deleteReview = async (req, res) => {
     const filter = req.user.role === "admin" ? { _id: id } : { _id: id, client: req.user.id };
     const review = await Review.findOneAndDelete(filter);
     if (!review) return res.status(404).json({ message: "Avis introuvable." });
+    await journaliser(req, "avis.supprime",
+      req.user.role === "admin" ? "a supprimé un avis (modération)" : "a supprimé son avis", { type: "review", id: review._id });
+    if (req.user.role === "admin")
+      await notifier(review.client, {
+        type: "avis",
+        titre: "Avis retiré par la modération",
+        message: "Un de vos avis ne respectait pas les règles de RentCar et a été supprimé.",
+        lien: "/client/avis",
+      });
     res.json({ message: "Avis supprimé." });
   } catch (err) {
     console.error(err);
@@ -122,14 +158,55 @@ export const deleteReview = async (req, res) => {
 
 // ---------- Admin ----------
 
-// GET /api/reviews : tous les avis, avec l'auteur et la voiture.
+// Filtre commun : ?note=1..5 et ?q= (commentaire, nom du client, marque/modèle).
+async function filtreAvis(query, base = {}) {
+  const filtre = { ...base };
+  const note = Number(query.note);
+  if (Number.isInteger(note) && note >= 1 && note <= 5) filtre.note = note;
+  const q = lireRecherche(query);
+  if (q) {
+    const [clients, cars] = await Promise.all([
+      User.find({ nom: q }).distinct("_id"),
+      Car.find({ $or: [{ marque: q }, { modele: q }] }).distinct("_id"),
+    ]);
+    filtre.$or = [{ commentaire: q }, { client: { $in: clients } }, { car: { $in: cars } }];
+  }
+  return filtre;
+}
+
+// GET /api/reviews?q&note&page&limit&sort : tous les avis, avec l'auteur et la voiture.
 export const getReviews = async (req, res) => {
   try {
-    const reviews = await Review.find()
-      .sort({ createdAt: -1 })
-      .populate("client", "nom email")
-      .populate("car", "marque modele");
-    res.json({ reviews });
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const { items, total, page, pages } = await paginer(Review, await filtreAvis(req.query), pagination, (q) =>
+      q.populate("client", "nom email photo").populate("car", "marque modele images")
+    );
+    res.json({ reviews: items, total, page, pages });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Erreur serveur." });
+  }
+};
+
+// ---------- Agence ----------
+
+// GET /api/reviews/agence?q&note&page&limit&sort : avis reçus sur les voitures de l'agence,
+// avec la note moyenne globale et la répartition par nombre d'étoiles.
+export const getAgencyReviews = async (req, res) => {
+  try {
+    const carIds = await Car.find({ owner: req.user.id }).distinct("_id");
+    const base = { car: { $in: carIds } };
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const [{ items, total, page, pages }, repartition] = await Promise.all([
+      paginer(Review, await filtreAvis(req.query, base), pagination, (q) =>
+        q.populate("client", "nom photo").populate("car", "marque modele images")
+      ),
+      Review.aggregate([{ $match: base }, { $group: { _id: "$note", n: { $sum: 1 } } }]),
+    ]);
+    const etoiles = [5, 4, 3, 2, 1].map((n) => ({ note: n, nombre: repartition.find((r) => r._id === n)?.n || 0 }));
+    const nombre = etoiles.reduce((s, e) => s + e.nombre, 0);
+    const moyenne = nombre ? Math.round((etoiles.reduce((s, e) => s + e.note * e.nombre, 0) / nombre) * 10) / 10 : 0;
+    res.json({ reviews: items, total, page, pages, resume: { moyenne, nombre, etoiles } });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });

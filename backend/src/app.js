@@ -10,6 +10,10 @@ import complaintRoutes from "./routes/complaint.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
 import uploadRoutes from "./routes/upload.routes.js";
 import reviewRoutes from "./routes/review.routes.js";
+import userRoutes from "./routes/user.routes.js";
+import favoriteRoutes from "./routes/favorite.routes.js";
+import notificationRoutes from "./routes/notification.routes.js";
+import dashboardRoutes from "./routes/dashboard.routes.js";
 import { UPLOADS_DIR } from "./utils/uploads.js";
 import { notFound, errorHandler } from "./middleware/error.js";
 
@@ -63,6 +67,10 @@ app.use("/api/cars", carRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/complaints", complaintRoutes);
 app.use("/api/reviews", reviewRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/favorites", favoriteRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/uploads", uploadLimiter, uploadRoutes);
 

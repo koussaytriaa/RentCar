@@ -7,16 +7,24 @@ const TRIS = [
   { value: "prix_asc", label: "Prix croissant" },
   { value: "prix_desc", label: "Prix décroissant" },
   { value: "annee", label: "Année (récente d'abord)" },
+  { value: "note", label: "Meilleures notes" },
+];
+
+const PLACES = [
+  { value: "", label: "Toutes" },
+  { value: "4", label: "4 et +" },
+  { value: "5", label: "5 et +" },
+  { value: "7", label: "7 et +" },
 ];
 
 // Affinage instantané (côté client) de la liste déjà chargée.
 export default function FilterBar({ filters, dispatch, options, prixPlafond }) {
   const set = (field, value) => dispatch({ type: "set", field, value });
   const prixMax = filters.prixMax || prixPlafond;
-  const actifs = filters.carburant || filters.boite || filters.prixMax;
+  const actifs = filters.carburant || filters.boite || filters.places || filters.prixMax;
 
   return (
-    <div className="grid gap-6 rounded-2xl border border-ink/10 bg-surface/50 p-5 backdrop-blur-xl md:grid-cols-2 md:items-end md:gap-x-10">
+    <div className="grid grid-cols-1 gap-6 rounded-2xl border border-ink/10 bg-surface/50 p-5 backdrop-blur-xl md:grid-cols-2 md:items-end md:gap-x-10 xl:grid-cols-3">
       <Chips
         legend="Carburant"
         value={filters.carburant}
@@ -29,6 +37,7 @@ export default function FilterBar({ filters, dispatch, options, prixPlafond }) {
         onChange={(v) => set("boite", v)}
         options={[{ value: "", label: "Toutes" }, ...(options?.boites || []).map((b) => ({ value: b, label: b }))]}
       />
+      <Chips legend="Places" value={filters.places} onChange={(v) => set("places", v)} options={PLACES} />
       <div>
         <div className="mb-2 flex items-baseline justify-between gap-3">
           <label htmlFor="prix-max" className="text-sm font-medium text-ink/90">
@@ -60,7 +69,7 @@ export default function FilterBar({ filters, dispatch, options, prixPlafond }) {
         <button
           type="button"
           onClick={() => dispatch({ type: "reset_affinage" })}
-          className="h-11 justify-self-start text-sm font-semibold text-accent-ink underline-offset-4 hover:underline md:col-span-2"
+          className="h-11 justify-self-start text-sm font-semibold text-accent-ink underline-offset-4 hover:underline md:col-span-2 xl:col-span-3"
         >
           Effacer les filtres
         </button>

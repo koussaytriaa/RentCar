@@ -10,10 +10,32 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: "client" },
     telephone: { type: String, trim: true, default: "" },
+    adresse: { type: String, trim: true, default: "", maxlength: 200 },
     // Exclu par l'administrateur : connexion refusée, voitures retirées du catalogue.
     suspendu: { type: Boolean, default: false },
+
+    // ---------- Profil ----------
+    // URL de la photo de profil ("/uploads/avatars/<nom>.jpg"), vide = avatar par défaut.
+    photo: { type: String, default: "" },
+    // Numéro de carte d'identité nationale (8 chiffres). Donnée personnelle : jamais
+    // renvoyée sauf demande explicite (.select("+cin")), et seulement au titulaire ou à l'admin.
+    cin: { type: String, select: false },
+    // Nom du fichier de la pièce d'identité / du permis, rangé dans un dossier PRIVÉ
+    // (jamais servi en statique) : lu uniquement par GET /api/users/:id/piece.
+    pieceIdentite: { type: String, select: false },
+    // Agences : numéro du registre de commerce (RNE) ou matricule fiscal.
+    registreCommerce: { type: String, trim: true, default: "" },
+    // Calculé par le serveur à chaque mise à jour du profil (voir user.controller.js) :
+    // photo + CIN (+ registre de commerce pour une agence). Un client incomplet ne peut pas réserver.
+    profileComplete: { type: Boolean, default: false },
+    // Badge « vérifié » posé par l'administrateur après contrôle des documents.
+    verified: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
+
+// CIN unique, mais seulement pour les comptes qui en ont un (les anciens comptes n'en ont pas).
+userSchema.index({ cin: 1 }, { unique: true, partialFilterExpression: { cin: { $type: "string" } } });
+userSchema.index({ role: 1, createdAt: -1 });
 
 export default mongoose.models.User || mongoose.model("User", userSchema);

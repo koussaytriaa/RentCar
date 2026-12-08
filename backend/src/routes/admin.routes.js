@@ -7,17 +7,26 @@ import {
   getStats,
   getUsers,
   setUserSuspension,
+  deleteUser,
+  getAdminBookings,
+  getActivity,
 } from "../controllers/admin.controller.js";
 
 const router = express.Router();
 
 router.use(protect, adminOnly); // tout /api/admin est réservé aux administrateurs
 
+router.get("/stats", getStats);
+
 router.get("/cars", getAdminCars);
 router.patch("/cars/:id/statut", updateCarStatus);
 router.delete("/cars/:id", deleteCar);
-router.get("/stats", getStats);
+
 router.get("/users", getUsers);
 router.patch("/users/:id/suspension", setUserSuspension);
+router.delete("/users/:id", deleteUser);
+
+router.get("/bookings", getAdminBookings);
+router.get("/activity", getActivity);
 
 export default router;

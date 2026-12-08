@@ -6,6 +6,7 @@ import {
   getMyReviews,
   deleteReview,
   getReviews,
+  getAgencyReviews,
 } from "../controllers/review.controller.js";
 
 const router = express.Router();
@@ -16,6 +17,9 @@ router.get("/car/:carId", getCarReviews);
 // Client
 router.post("/", protect, requireRole("client"), createReview);
 router.get("/mine", protect, requireRole("client"), getMyReviews);
+
+// Agence : avis reçus sur ses voitures
+router.get("/agence", protect, requireRole("agence"), getAgencyReviews);
 
 // Admin
 router.get("/", protect, adminOnly, getReviews);

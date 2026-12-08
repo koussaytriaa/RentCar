@@ -2,6 +2,8 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User, { ROLES } from "../models/User.js";
 import { EMAIL_REGEX, PHONE_REGEX } from "../utils/validate.js";
+import { journaliser } from "../utils/activity.js";
+import { notifier } from "../utils/notify.js";
 
 // Hash factice : quand l'e-mail est inconnu, on compare quand même un mot de passe
 // pour que la réponse prenne le même temps (on ne révèle pas si le compte existe).
@@ -18,6 +20,9 @@ export const publicUser = (u) => ({
   email: u.email,
   role: u.role,
   telephone: u.telephone,
+  photo: u.photo || "",
+  profileComplete: Boolean(u.profileComplete),
+  verified: Boolean(u.verified),
 });
 
 function validateSignupInput({ nom, email, password, telephone, role }) {
@@ -60,6 +65,17 @@ export const signup = async (req, res) => {
       role,
       telephone: telephone ? telephone.trim() : "",
     });
+    await journaliser(req, "compte.inscription", `s'est inscrit (${role})`, { type: "user", id: user._id }, user);
+    // Message de bienvenue : invite à compléter le profil (photo + CIN).
+    await notifier(user._id, {
+      type: "compte",
+      titre: "Bienvenue sur RentCar",
+      message:
+        role === "client"
+          ? "Complétez votre profil (photo et numéro de CIN) pour pouvoir réserver une voiture."
+          : "Complétez votre profil (photo, CIN et registre de commerce) pour rassurer vos clients.",
+      lien: "/profil",
+    });
     res.status(201).json({ token: makeToken(user), user: publicUser(user) });
   } catch (err) {
     // Deux inscriptions simultanées : l'index unique sur email tranche (E11000).
@@ -84,6 +100,7 @@ export const login = async (req, res) => {
     if (user.suspendu)
       return res.status(403).json({ message: "Ce compte est suspendu. Contactez l'administrateur de RentCar." });
 
+    await journaliser(req, "compte.connexion", "s'est connecté", { type: "user", id: user._id }, user);
     res.json({ token: makeToken(user), user: publicUser(user) });
   } catch (err) {
     console.error(err);

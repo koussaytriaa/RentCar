@@ -42,3 +42,39 @@ export function ajouterJours(iso, n) {
 // Chevauchement de deux périodes [debut, fin[ (même règle que l'API).
 export const chevauche = (debutA, finA, debutB, finB) =>
   new Date(debutA) < new Date(finB) && new Date(finA) > new Date(debutB);
+
+// ---------- Tableaux de bord ----------
+
+const dateHeure = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const relatif = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
+
+// Date + heure dans le fuseau du navigateur (création d'un compte, d'une notification...).
+export const formatDateHeure = (d) => dateHeure.format(new Date(d));
+
+// "il y a 3 heures", "hier", "il y a 2 mois".
+export function formatRelatif(d) {
+  const secondes = (new Date(d).getTime() - Date.now()) / 1000;
+  const unites = [
+    ["year", 31536000],
+    ["month", 2592000],
+    ["week", 604800],
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+  ];
+  for (const [unite, s] of unites) if (Math.abs(secondes) >= s) return relatif.format(Math.round(secondes / s), unite);
+  return "à l'instant";
+}
+
+// Statut affiché d'une réservation : une location confirmée devient « en cours »
+// pendant la location, puis « terminée » après le jour du retour.
+export function statutAffiche(booking) {
+  if (booking.statut !== "confirmee") return booking.statut;
+  const auj = new Date(`${aujourdhui()}T00:00:00Z`);
+  if (new Date(booking.dateFin) <= auj) return "terminee";
+  if (new Date(booking.dateDebut) <= auj) return "en_cours";
+  return "confirmee";
+}
+
+// Évolution en % entre deux valeurs (null si la base est 0 : pas de pourcentage honnête).
+export const evolution = (actuel, precedent) => (precedent > 0 ? Math.round(((actuel - precedent) / precedent) * 100) : null);

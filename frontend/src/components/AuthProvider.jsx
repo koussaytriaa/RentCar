@@ -2,13 +2,28 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AuthContext } from "../AuthContext";
 import {
   SESSION_EXPIRED_EVENT,
+  apiRequest,
   clearSession,
   getStoredUser,
   hasSession,
   saveSession,
+  saveUser,
 } from "../lib/api";
 
 const readUser = () => (hasSession() ? getStoredUser() : null);
+
+// Champs du profil gardés dans la session (affichés dans la barre du haut).
+// Le CIN n'y est jamais copié : il reste sur la page Profil.
+const resume = (u) => ({
+  id: u.id,
+  nom: u.nom,
+  email: u.email,
+  role: u.role,
+  telephone: u.telephone,
+  photo: u.photo,
+  profileComplete: u.profileComplete,
+  verified: u.verified,
+});
 
 export default function AuthProvider({ children }) {
   const [user, setUser] = useState(readUser);
@@ -25,9 +40,28 @@ export default function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback((session) => {
-    saveSession(session);
-    setUser(session.user);
+    saveSession({ ...session, user: resume(session.user) });
+    setUser(resume(session.user));
   }, []);
+
+  // Après une modification du profil (photo, nom, CIN...) ou une vérification par l'admin.
+  const updateUser = useCallback((u) => {
+    saveUser(resume(u));
+    setUser(resume(u));
+  }, []);
+
+  // Au chargement : relit le profil (le badge « vérifié » a pu être posé entre-temps).
+  const connecte = Boolean(user);
+  useEffect(() => {
+    if (!connecte) return;
+    let active = true;
+    apiRequest("/users/me")
+      .then(({ user: u }) => active && updateUser(u))
+      .catch(() => {}); // 401 : déjà géré par apiRequest (déconnexion)
+    return () => {
+      active = false;
+    };
+  }, [connecte, updateUser]);
 
   // L'unique façon de se déconnecter dans l'application.
   const logout = useCallback(() => {
@@ -35,6 +69,6 @@ export default function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, login, logout }), [user, login, logout]);
+  const value = useMemo(() => ({ user, login, logout, updateUser }), [user, login, logout, updateUser]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

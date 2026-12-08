@@ -134,6 +134,55 @@ export async function enregistrerPhoto(buf, ext) {
   return `/uploads/cars/${nom}.${ext}`;
 }
 
+// ---------- Photos de profil (avatars) ----------
+
+// Toujours sur le disque local, dans uploads/avatars (servi en lecture seule sur /uploads).
+const AVATARS_DIR = path.join(UPLOADS_DIR, "avatars");
+export const AVATAR_URL = /^\/uploads\/avatars\/[a-f0-9]{32}\.(?:jpg|png|webp)$/;
+
+// Enregistre l'avatar et renvoie son URL : l'utilisateur ne stocke que cette URL.
+export async function enregistrerAvatar(buf, ext) {
+  const nom = `${crypto.randomBytes(16).toString("hex")}.${ext}`;
+  await fs.mkdir(AVATARS_DIR, { recursive: true });
+  await fs.writeFile(path.join(AVATARS_DIR, nom), buf, { flag: "wx" });
+  return `/uploads/avatars/${nom}`;
+}
+
+// Supprime l'ancien avatar (seulement un fichier créé par ce serveur).
+export async function supprimerAvatar(url) {
+  if (!AVATAR_URL.test(url || "")) return;
+  await fs.rm(path.join(AVATARS_DIR, path.basename(url)), { force: true }).catch(() => {});
+}
+
+// ---------- Pièces d'identité (dossier PRIVÉ) ----------
+
+// backend/private-uploads/pieces : ce dossier n'est PAS servi par express.static.
+// Le fichier n'est lisible que par GET /api/users/:id/piece (titulaire ou admin).
+export const PRIVATE_DIR = process.env.PRIVATE_UPLOADS_DIR
+  ? path.resolve(process.env.PRIVATE_UPLOADS_DIR)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../private-uploads");
+const PIECES_DIR = path.join(PRIVATE_DIR, "pieces");
+const NOM_PIECE = /^[a-f0-9]{32}\.(?:jpg|png|webp)$/;
+
+// Renvoie le NOM du fichier (pas une URL publique) à ranger dans User.pieceIdentite.
+export async function enregistrerPiece(buf, ext) {
+  const nom = `${crypto.randomBytes(16).toString("hex")}.${ext}`;
+  await fs.mkdir(PIECES_DIR, { recursive: true });
+  await fs.writeFile(path.join(PIECES_DIR, nom), buf, { flag: "wx" });
+  return nom;
+}
+
+// Chemin absolu d'une pièce, ou null si le nom n'a pas le format attendu
+// (empêche toute lecture hors du dossier, du type "../../.env").
+export const cheminPiece = (nom) => (NOM_PIECE.test(nom || "") ? path.join(PIECES_DIR, nom) : null);
+
+export async function supprimerPiece(nom) {
+  const chemin = cheminPiece(nom);
+  if (chemin) await fs.rm(chemin, { force: true }).catch(() => {});
+}
+
+export const MIME_PHOTO = MIME;
+
 // ---------- Nettoyage ----------
 
 // Après une modification ou une suppression : efface les photos téléversées qu'aucune

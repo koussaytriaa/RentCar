@@ -1,4 +1,5 @@
-import Car, { CARBURANTS, BOITES } from "../models/Car.js";
+import mongoose from "mongoose";
+import Car, { CARBURANTS, BOITES, CAR_STATUTS } from "../models/Car.js";
 import Booking, { ACTIVE_STATUTS } from "../models/Booking.js";
 import Review from "../models/Review.js";
 import {
@@ -11,6 +12,9 @@ import {
 } from "../utils/validate.js";
 import { filtreCatalogue } from "../utils/catalogue.js";
 import { nettoyerPhotos } from "../utils/uploads.js";
+import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
+import { notifierAdmins } from "../utils/notify.js";
+import { journaliser } from "../utils/activity.js";
 
 const MAX_IMAGES = 6;
 const SANS_AVIS = { moyenne: 0, nombre: 0 };
@@ -65,10 +69,19 @@ const pickCarFields = (body) => ({
 
 // ---------- Public ----------
 
-// GET /api/cars?ville&prixMax&carburant&boite&dateDebut&dateFin
+// Tris du catalogue : ?tri=recent|prix_asc|prix_desc|note
+const TRIS_CATALOGUE = {
+  recent: { createdAt: -1 },
+  prix_asc: { prixParJour: 1 },
+  prix_desc: { prixParJour: -1 },
+  note: { createdAt: -1 }, // trié après calcul des notes (voir plus bas)
+};
+
+// GET /api/cars?ville&prixMin&prixMax&carburant&boite&places&dateDebut&dateFin&tri
 export const getCars = async (req, res) => {
   try {
-    const { ville, prixMax, carburant, boite, dateDebut, dateFin } = req.query;
+    const { ville, prixMin, prixMax, carburant, boite, places, dateDebut, dateFin } = req.query;
+    const tri = TRIS_CATALOGUE[req.query.tri] ? req.query.tri : "recent";
     const filter = await filtreCatalogue();
 
     if (typeof ville === "string" && ville.trim())
@@ -78,7 +91,21 @@ export const getCars = async (req, res) => {
       const max = Number(prixMax);
       if (!Number.isFinite(max) || max <= 0)
         return res.status(400).json({ message: "Le prix maximum est invalide." });
-      filter.prixParJour = { $lte: max };
+      filter.prixParJour = { ...filter.prixParJour, $lte: max };
+    }
+
+    if (prixMin !== undefined && prixMin !== "") {
+      const min = Number(prixMin);
+      if (!Number.isFinite(min) || min < 0)
+        return res.status(400).json({ message: "Le prix minimum est invalide." });
+      filter.prixParJour = { ...filter.prixParJour, $gte: min };
+    }
+
+    if (places !== undefined && places !== "") {
+      const n = Number(places);
+      if (!Number.isInteger(n) || n < 1 || n > 9)
+        return res.status(400).json({ message: "Nombre de places invalide." });
+      filter.places = { $gte: n };
     }
 
     if (carburant !== undefined && carburant !== "") {
@@ -109,10 +136,12 @@ export const getCars = async (req, res) => {
       filter._id = { $nin: busyCarIds };
     }
 
-    const cars = await Car.find(filter).sort({ createdAt: -1 }).populate("owner", "nom");
+    const cars = await Car.find(filter).sort(TRIS_CATALOGUE[tri]).populate("owner", "nom verified");
     // Note moyenne et nombre d'avis, en une seule requête pour toute la liste.
     const avis = await Review.statsParVoiture(cars.map((c) => c._id));
-    res.json({ cars: cars.map((c) => ({ ...c.toJSON(), avis: avis.get(String(c._id)) || SANS_AVIS })) });
+    const liste = cars.map((c) => ({ ...c.toJSON(), avis: avis.get(String(c._id)) || SANS_AVIS }));
+    if (tri === "note") liste.sort((a, b) => b.avis.moyenne - a.avis.moyenne || b.avis.nombre - a.avis.nombre);
+    res.json({ cars: liste });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -155,7 +184,7 @@ export const getCar = async (req, res) => {
 
     const car = await Car.findOne({ _id: req.params.id, ...(await filtreCatalogue()) }).populate(
       "owner",
-      "nom telephone"
+      "nom telephone photo verified"
     );
     if (!car) return res.status(404).json({ message: "Voiture introuvable." });
 
@@ -176,10 +205,47 @@ export const getCar = async (req, res) => {
 
 // ---------- Agence (toujours filtré par owner) ----------
 
+// GET /api/cars/mine?q&statut&page&limit&sort
+// Tableau « Mes voitures » : chaque voiture avec son nombre de locations, son revenu et sa note.
 export const getMyCars = async (req, res) => {
   try {
-    const cars = await Car.find({ owner: req.user.id }).sort({ createdAt: -1 });
-    res.json({ cars });
+    const filtre = { owner: req.user.id };
+    const { statut } = req.query;
+    if (statut !== undefined && statut !== "") {
+      if (!CAR_STATUTS.includes(statut)) return res.status(400).json({ message: "Statut invalide." });
+      filtre.statut = statut;
+    }
+    const q = lireRecherche(req.query);
+    if (q) filtre.$or = [{ marque: q }, { modele: q }, { ville: q }];
+
+    const pagination = lirePagination(req.query, {
+      triables: ["createdAt", "prixParJour", "marque", "annee", "statut"],
+      limite: 10,
+    });
+    const [{ items, total, page, pages }, parStatut] = await Promise.all([
+      paginer(Car, filtre, pagination),
+      // Compteurs des pastilles de filtre (toutes les voitures de l'agence).
+      Car.aggregate([{ $match: { owner: new mongoose.Types.ObjectId(req.user.id) } }, { $group: { _id: "$statut", n: { $sum: 1 } } }]),
+    ]);
+    const compteurs = Object.fromEntries(parStatut.map((s) => [s._id, s.n]));
+    compteurs.tous = parStatut.reduce((t, s) => t + s.n, 0);
+
+    const ids = items.map((c) => c._id);
+    const [avis, locations] = await Promise.all([
+      Review.statsParVoiture(ids),
+      Booking.aggregate([
+        { $match: { car: { $in: ids }, statut: "confirmee" } },
+        { $group: { _id: "$car", nombre: { $sum: 1 }, revenu: { $sum: "$prixTotal" } } },
+      ]),
+    ]);
+    const parVoiture = new Map(locations.map((l) => [String(l._id), l]));
+    const cars = items.map((c) => ({
+      ...c.toJSON(),
+      avis: avis.get(String(c._id)) || SANS_AVIS,
+      locations: parVoiture.get(String(c._id))?.nombre || 0,
+      revenu: parVoiture.get(String(c._id))?.revenu || 0,
+    }));
+    res.json({ cars, total, page, pages, compteurs });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -192,6 +258,15 @@ export const createCar = async (req, res) => {
     if (error) return res.status(400).json({ message: error });
 
     const car = await Car.create({ ...pickCarFields(req.body), owner: req.user.id });
+    await Promise.all([
+      journaliser(req, "voiture.creee", `a publié ${car.marque} ${car.modele}`, { type: "car", id: car._id }),
+      notifierAdmins({
+        type: "voiture",
+        titre: "Voiture à valider",
+        message: `${car.marque} ${car.modele} (${car.ville}) attend votre validation.`,
+        lien: "/admin/voitures?statut=en_attente",
+      }),
+    ]);
     res.status(201).json({ car });
   } catch (err) {
     console.error(err);
@@ -219,6 +294,16 @@ export const updateCar = async (req, res) => {
     if (!car) return res.status(404).json({ message: "Voiture introuvable." });
     // Photos retirées de l'annonce : effacées du disque.
     await nettoyerPhotos(avant.images.filter((url) => !car.images.includes(url)));
+    await Promise.all([
+      journaliser(req, "voiture.modifiee", `a modifié ${car.marque} ${car.modele}`, { type: "car", id: car._id }),
+      // Modifiée → repasse en attente : l'admin doit la revalider.
+      notifierAdmins({
+        type: "voiture",
+        titre: "Voiture modifiée à revalider",
+        message: `${car.marque} ${car.modele} a été modifiée par son agence.`,
+        lien: "/admin/voitures?statut=en_attente",
+      }),
+    ]);
     res.json({ car });
   } catch (err) {
     console.error(err);
@@ -246,6 +331,7 @@ export const deleteCar = async (req, res) => {
 
     await car.deleteOne();
     await nettoyerPhotos(car.images);
+    await journaliser(req, "voiture.supprimee", `a supprimé ${car.marque} ${car.modele}`, { type: "car", id: car._id });
     res.json({ message: "Voiture supprimée." });
   } catch (err) {
     console.error(err);

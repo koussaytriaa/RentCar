@@ -84,3 +84,13 @@ Le schéma détaillé (champs, types, relations, diagramme) est dans `PROJET.md`
 - avec `CLOUDINARY_URL` : envoi signé vers Cloudinary, dossier `rentcar/cars`.
 
 Dans les deux cas, le contrôleur reçoit une URL à enregistrer dans `Car.images`. La vérification du format (premiers octets), les limites (5 Mo, 6 photos) et le nettoyage des photos inutilisées sont identiques.
+
+Les photos de profil vont dans `uploads/avatars/` (publiques). Les pièces d'identité vont dans `private-uploads/pieces/` : ce dossier n'est **pas** servi par Express, la route `GET /api/users/:id/piece` (propriétaire ou admin) le lit et répond avec `Cache-Control: no-store`.
+
+## Espaces connectés (tableaux de bord)
+
+- **Mise en page** : `App.jsx` place toutes les pages connectées sous `<ProtectedRoute><DashboardLayout/></ProtectedRoute>`, puis un groupe de routes par rôle (`<ProtectedRoute role="agence">`). `DashboardLayout` affiche la barre latérale (`lib/navigation.js` liste les liens de chaque rôle), la barre du haut (thème, cloche, menu du compte) et la page dans un `<Suspense>` (pages chargées avec `React.lazy`).
+- **Listes paginées** : côté serveur, `utils/paginate.js` lit `page`, `limit`, `sort` (liste blanche de champs) et `q` (recherche échappée). Côté client, le hook `useListe` garde ces paramètres dans l'URL : un lien de notification ou une tuile ouvre la liste déjà filtrée, et le bouton « précédent » du navigateur fonctionne. `DataTable` affiche les colonnes, le tri, le squelette, l'état vide et l'erreur.
+- **Effets secondaires** : après une action (réservation, décision de l'agence, modération…), le contrôleur appelle `notifier()` (collection `notifications`) et `journaliser()` (collection `activitylogs`). Les deux attrapent leurs propres erreurs : ils ne font jamais échouer l'action principale.
+- **Documents** : `utils/documents.js` produit le reçu PDF (pdfkit + QR code) et les exports CSV / PDF. Le front les télécharge avec `telecharger()` de `lib/api.js` (un simple lien n'enverrait pas le token).
+- **Chiffres des tableaux de bord** : `utils/stats.js` calcule les séries mensuelles (demandes, locations, revenu, inscriptions) avec des agrégations MongoDB. Le revenu d'une location compte dans le mois de son départ.

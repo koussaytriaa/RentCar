@@ -1,10 +1,12 @@
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CalendarX2, CarFront, Phone } from "lucide-react";
+import toast from "react-hot-toast";
+import { ArrowLeft, CalendarX2, CarFront, Phone, UserRoundPen } from "lucide-react";
 import BookingForm from "../components/forms/BookingForm";
 import ReviewList from "../components/ReviewList";
 import { NoteMoyenne } from "../components/ui/Stars";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import { VerifiedBadge } from "../components/ui/Avatar";
 import useFetch from "../hooks/useFetch";
 import useAuth from "../hooks/useAuth";
 import { apiRequest } from "../lib/api";
@@ -14,7 +16,7 @@ import { messageErreur, wrap } from "../styles";
 
 function DetailSkeleton() {
   return (
-    <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr]" aria-hidden="true">
+    <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1.5fr_1fr]" aria-hidden="true">
       <div className="space-y-6">
         <div className="aspect-[3/2] animate-pulse rounded-2xl bg-ink/8" />
         <div className="h-10 w-2/3 animate-pulse rounded bg-ink/10" />
@@ -42,11 +44,11 @@ export default function CarDetailPage() {
   const initialDates = { dateDebut: dateUrl("dateDebut"), dateFin: dateUrl("dateFin") };
 
   // La page fait l'appel API ; le formulaire ne fait que collecter les dates.
+  // Une erreur (dates prises, profil incomplet : code PROFIL_INCOMPLET) s'affiche dans le formulaire.
   async function handleBooking(dates) {
     const { booking } = await apiRequest("/bookings", { method: "POST", body: { car: id, ...dates } });
-    navigate("/mes-reservations", {
-      state: { flash: `Demande envoyée pour la ${booking.car.marque} ${booking.car.modele}. L'agence va la confirmer.` },
-    });
+    toast.success(`Demande envoyée pour la ${booking.car.marque} ${booking.car.modele}. L'agence va la confirmer.`);
+    navigate(`/client/reservations/${booking._id}`);
   }
 
   const specs = car
@@ -77,7 +79,7 @@ export default function CarDetailPage() {
           <Button to="/accueil">Voir les voitures disponibles</Button>
         </div>
       ) : (
-        <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr] lg:items-start">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1.5fr_1fr] lg:items-start">
           {/* ---------- Voiture ---------- */}
           <article>
             <div className="overflow-hidden rounded-2xl border border-ink/10 bg-ink/5">
@@ -95,6 +97,7 @@ export default function CarDetailPage() {
               <h1 className="font-stretch-expanded text-4xl leading-none font-extrabold tracking-tight sm:text-5xl">{car.modele}</h1>
               <p className="mt-3 text-muted">
                 Proposée par <span className="font-semibold text-ink">{car.owner?.nom || "une agence"}</span>
+                {car.owner?.verified && <VerifiedBadge className="ml-2 align-middle" />}
               </p>
               <a href="#avis" className="mt-2 inline-block rounded-lg hover:underline">
                 <NoteMoyenne avis={car.avis} size="md" />
@@ -165,7 +168,19 @@ export default function CarDetailPage() {
             </div>
 
             <div className="mt-5">
-              {user?.role === "client" ? (
+              {user?.role === "client" && !user.profileComplete ? (
+                // Règle métier : photo + CIN obligatoires avant de réserver (vérifiée aussi par l'API).
+                <div className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4">
+                  <p className="text-sm">
+                    Avant votre première réservation, ajoutez <span className="font-semibold">une photo de profil et votre numéro de CIN</span>.
+                    L'agence sait ainsi à qui elle confie la voiture.
+                  </p>
+                  <Button to="/profil" size="sm">
+                    <UserRoundPen className="size-4" aria-hidden="true" />
+                    Compléter mon profil
+                  </Button>
+                </div>
+              ) : user?.role === "client" ? (
                 <BookingForm
                   prixParJour={car.prixParJour}
                   reservations={reservations}

@@ -17,6 +17,8 @@
   --color-ok: var(--ok);
   --color-danger: var(--danger);
   --color-serie: var(--serie);
+  --color-serie-2: var(--serie-2);
+  --color-info: var(--info);
 }
 
 @theme {
@@ -44,6 +46,11 @@
   --danger: #be123c;
   /* Barres de graphique : ambre assombri, validé (contraste 3:1 sur la carte, bande de luminance). */
   --serie: #c27a00;
+  /* 2e série des graphiques (bleu « mer »). Paire ambre/bleu validée (dataviz) :
+     daltonisme ΔE 27,7, contraste ≥ 3:1 sur la carte blanche. */
+  --serie-2: #257de0;
+  /* Statut « en cours » (badge, calendrier). */
+  --info: #1b64be;
   color-scheme: light;
 }
 
@@ -59,6 +66,8 @@
   --ok: #34d399;
   --danger: #fb7185;
   --serie: #d98a12;
+  --serie-2: #338ced; /* paire validée sur #0f172a : ΔE 28,3 */
+  --info: #6aabf1;
   color-scheme: dark;
 }
 
@@ -113,6 +122,11 @@
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--ink) 22%, transparent) transparent;
   overscroll-behavior-x: contain;
+}
+
+/* Lien actif de la barre latérale : une bande oblique ambre, comme les traînées de phares du logo. */
+@utility bande-active {
+  clip-path: polygon(40% 0, 100% 0, 60% 100%, 0 100%);
 }
 
 /* Modale : <dialog> natif (focus piégé, Échap, fond inerte) avec entrée en @starting-style. */

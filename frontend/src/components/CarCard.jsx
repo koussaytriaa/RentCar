@@ -1,12 +1,13 @@
 import { Link } from "react-router-dom";
-import { CarFront, Cog, Fuel, MapPin, Users } from "lucide-react";
+import { BadgeCheck, CarFront, Cog, Fuel, Heart, MapPin, Users } from "lucide-react";
 import { NoteMoyenne } from "./ui/Stars";
 import { firstCarImage } from "../lib/images";
 import { formatNombre } from "../lib/format";
 
 // Toute la carte est cliquable via le lien du titre (pseudo-élément ::after),
 // ce qui garde un seul lien par carte pour les lecteurs d'écran.
-export default function CarCard({ car, search = "" }) {
+// favori / onFavori (optionnels, clients connectés) : bouton cœur au-dessus de la photo.
+export default function CarCard({ car, search = "", favori, onFavori }) {
   const image = firstCarImage(car);
 
   return (
@@ -27,6 +28,18 @@ export default function CarCard({ car, search = "" }) {
           <div className="grid h-full place-items-center text-muted">
             <CarFront className="size-12" aria-hidden="true" />
           </div>
+        )}
+        {onFavori && (
+          // z-10 : au-dessus du lien étiré de la carte, sinon le clic ouvrirait la fiche.
+          <button
+            type="button"
+            onClick={() => onFavori(car)}
+            aria-pressed={Boolean(favori)}
+            aria-label={favori ? `Retirer ${car.marque} ${car.modele} des favoris` : `Ajouter ${car.marque} ${car.modele} aux favoris`}
+            className="absolute top-3 right-3 z-10 grid size-10 place-items-center rounded-full bg-bg/75 text-ink backdrop-blur transition-transform hover:scale-105 active:scale-95"
+          >
+            <Heart className={`size-5 ${favori ? "fill-danger text-danger" : ""}`} aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -51,7 +64,16 @@ export default function CarCard({ car, search = "" }) {
           </p>
         </div>
 
-        <NoteMoyenne avis={car.avis} className="mt-2" />
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <NoteMoyenne avis={car.avis} />
+          {car.owner?.verified && (
+            <span className="inline-flex items-center gap-1 text-xs text-muted">
+              <BadgeCheck className="size-3.5 text-info" aria-hidden="true" />
+              {car.owner.nom}
+              <span className="sr-only">, agence vérifiée</span>
+            </span>
+          )}
+        </div>
 
         <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-ink/75">
           <li className="inline-flex items-center gap-1.5">

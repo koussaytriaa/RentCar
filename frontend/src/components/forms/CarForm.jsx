@@ -111,7 +111,7 @@ export default function CarForm({ car, options, onSubmit, onUpload, onCancel }) 
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-5">
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Input label="Marque" name="marque" value={data.marque} onChange={update} error={errors.marque} placeholder="Peugeot" />
         <Input label="Modèle" name="modele" value={data.modele} onChange={update} error={errors.modele} placeholder="208" />
       </div>
@@ -120,7 +120,7 @@ export default function CarForm({ car, options, onSubmit, onUpload, onCancel }) 
         <Input label="Prix par jour (DT)" name="prixParJour" type="number" inputMode="decimal" min="1" value={data.prixParJour} onChange={update} error={errors.prixParJour} />
         <Input label="Places" name="places" type="number" inputMode="numeric" min="1" max="9" value={data.places} onChange={update} error={errors.places} className="col-span-2 sm:col-span-1" />
       </div>
-      <div className="grid gap-5 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
         <Input label="Ville" name="ville" list="villes-connues" value={data.ville} onChange={update} error={errors.ville} placeholder="Tunis" />
         <datalist id="villes-connues">
           {(options?.villes || []).map((v) => (

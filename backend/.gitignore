@@ -3,3 +3,5 @@ node_modules/
 *.log
 # Photos téléversées par les agences (contenu des utilisateurs, jamais commité)
 uploads/
+# Pièces d'identité (données personnelles, dossier privé, jamais commité)
+private-uploads/

@@ -9,19 +9,20 @@ import { ThemeContext } from "../../ThemeContext";
 import { ROLE_LABELS } from "../../lib/constants";
 import { wrap } from "../../styles";
 
+// Liens de l'en-tête public selon le rôle ; « Mon espace » mène au tableau de bord du rôle.
 const LINKS = {
   visiteur: [{ to: "/accueil", label: "Voitures" }],
   client: [
     { to: "/accueil", label: "Voitures" },
-    { to: "/mes-reservations", label: "Mes réservations" },
+    { to: "/client", label: "Mon espace" },
   ],
   agence: [
-    { to: "/agence", label: "Mes voitures", end: true },
-    { to: "/agence/reservations", label: "Réservations" },
+    { to: "/accueil", label: "Catalogue" },
+    { to: "/agence", label: "Mon espace" },
   ],
   admin: [
-    { to: "/dashboard", label: "Tableau de bord" },
     { to: "/accueil", label: "Voitures en ligne" },
+    { to: "/admin", label: "Tableau de bord" },
   ],
 };
 

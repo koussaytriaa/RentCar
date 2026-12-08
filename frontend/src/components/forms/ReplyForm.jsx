@@ -40,7 +40,7 @@ export default function ReplyForm({ initial = "", onSubmit }) {
           if (error) setError("");
         }}
         error={error}
-        hint="Le client la lit dans « Mes réservations »."
+        hint="Le client la lit dans « Mes réclamations » et reçoit une notification."
       />
       {serverError && (
         <p role="alert" className={messageErreur}>

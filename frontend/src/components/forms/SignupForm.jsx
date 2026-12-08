@@ -111,7 +111,7 @@ export default function SignupForm({ onSubmit }) {
         onChange={update}
         error={errors.nom}
       />
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Input
           label="Adresse e-mail"
           name="email"
@@ -131,7 +131,7 @@ export default function SignupForm({ onSubmit }) {
           error={errors.telephone}
         />
       </div>
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <Input
           label="Mot de passe"
           name="password"

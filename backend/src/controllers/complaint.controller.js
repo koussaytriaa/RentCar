@@ -1,12 +1,23 @@
 import Complaint, { COMPLAINT_STATUTS } from "../models/Complaint.js";
 import Booking from "../models/Booking.js";
+import User from "../models/User.js";
 import { isValidId } from "../utils/validate.js";
+import { lirePagination, lireRecherche, paginer } from "../utils/paginate.js";
+import { notifier, notifierAdmins } from "../utils/notify.js";
+import { journaliser } from "../utils/activity.js";
 
 const BOOKING_POPULATE = {
   path: "booking",
   select: "dateDebut dateFin statut prixTotal car",
-  populate: { path: "car", select: "marque modele" },
+  populate: { path: "car", select: "marque modele images" },
 };
+const TRIABLES = ["createdAt", "statut", "updatedAt"];
+
+// ?statut=ouverte|resolue → filtre, ou null si le statut est inconnu.
+function filtreStatut(statut) {
+  if (statut === undefined || statut === "") return {};
+  return COMPLAINT_STATUTS.includes(statut) ? { statut } : null;
+}
 
 // ---------- Client ----------
 
@@ -35,6 +46,16 @@ export const createComplaint = async (req, res) => {
       message: message.trim(),
     });
     await complaint.populate(BOOKING_POPULATE);
+
+    await Promise.all([
+      notifierAdmins({
+        type: "reclamation",
+        titre: "Nouvelle réclamation",
+        message: complaint.message.slice(0, 140),
+        lien: "/admin/reclamations?statut=ouverte",
+      }),
+      journaliser(req, "reclamation.creee", "a ouvert une réclamation", { type: "complaint", id: complaint._id }),
+    ]);
     res.status(201).json({ complaint });
   } catch (err) {
     console.error(err);
@@ -42,13 +63,19 @@ export const createComplaint = async (req, res) => {
   }
 };
 
-// GET /api/complaints/mine
+// GET /api/complaints/mine?statut&page&limit
 export const getMyComplaints = async (req, res) => {
   try {
-    const complaints = await Complaint.find({ client: req.user.id })
-      .sort({ createdAt: -1 })
-      .populate(BOOKING_POPULATE);
-    res.json({ complaints });
+    const parStatut = filtreStatut(req.query.statut);
+    if (!parStatut) return res.status(400).json({ message: "Statut invalide." });
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const { items, total, page, pages } = await paginer(
+      Complaint,
+      { client: req.user.id, ...parStatut },
+      pagination,
+      (q) => q.populate(BOOKING_POPULATE)
+    );
+    res.json({ complaints: items, total, page, pages });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -57,21 +84,25 @@ export const getMyComplaints = async (req, res) => {
 
 // ---------- Admin ----------
 
-// GET /api/complaints?statut=ouverte|resolue
+// GET /api/complaints?statut&q&page&limit&sort  (q : nom ou e-mail du client, ou texte du message)
 export const getComplaints = async (req, res) => {
   try {
-    const { statut } = req.query;
-    const filter = {};
-    if (statut !== undefined && statut !== "") {
-      if (!COMPLAINT_STATUTS.includes(statut))
-        return res.status(400).json({ message: "Statut invalide." });
-      filter.statut = statut;
+    const parStatut = filtreStatut(req.query.statut);
+    if (!parStatut) return res.status(400).json({ message: "Statut invalide." });
+    const filtre = { ...parStatut };
+    const q = lireRecherche(req.query);
+    if (q) {
+      const clients = await User.find({ $or: [{ nom: q }, { email: q }] }).distinct("_id");
+      filtre.$or = [{ client: { $in: clients } }, { message: q }];
     }
-    const complaints = await Complaint.find(filter)
-      .sort({ createdAt: -1 })
-      .populate("client", "nom email telephone")
-      .populate(BOOKING_POPULATE);
-    res.json({ complaints });
+    const pagination = lirePagination(req.query, { triables: TRIABLES, limite: 10 });
+    const [{ items, total, page, pages }, ouvertes] = await Promise.all([
+      paginer(Complaint, filtre, pagination, (query) =>
+        query.populate("client", "nom email telephone photo").populate(BOOKING_POPULATE)
+      ),
+      Complaint.countDocuments({ statut: "ouverte" }),
+    ]);
+    res.json({ complaints: items, total, page, pages, ouvertes });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Erreur serveur." });
@@ -100,9 +131,22 @@ export const updateComplaint = async (req, res) => {
       { $set: updates },
       { returnDocument: "after", runValidators: true }
     )
-      .populate("client", "nom email telephone")
+      .populate("client", "nom email telephone photo")
       .populate(BOOKING_POPULATE);
     if (!complaint) return res.status(404).json({ message: "Réclamation introuvable." });
+
+    await Promise.all([
+      complaint.client &&
+        notifier(complaint.client._id, {
+          type: "reclamation",
+          titre: complaint.statut === "resolue" ? "Réclamation résolue" : "Réponse à votre réclamation",
+          message: complaint.reponse ? complaint.reponse.slice(0, 160) : "Le statut de votre réclamation a changé.",
+          lien: "/client/reclamations",
+        }),
+      journaliser(req, "reclamation.repondue",
+        `a ${complaint.statut === "resolue" ? "résolu" : "répondu à"} la réclamation de ${complaint.client?.nom || "un client"}`,
+        { type: "complaint", id: complaint._id }),
+    ]);
     res.json({ complaint });
   } catch (err) {
     console.error(err);

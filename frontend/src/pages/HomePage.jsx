@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import toast from "react-hot-toast";
 import { useLocation } from "react-router-dom";
 import { CalendarDays, MapPin } from "lucide-react";
 import CarCard from "../components/CarCard";
@@ -8,6 +9,8 @@ import HowItWorks from "../components/HowItWorks";
 import Showroom from "../components/Showroom";
 import Button from "../components/ui/Button";
 import useFetch from "../hooks/useFetch";
+import useAuth from "../hooks/useAuth";
+import { apiRequest } from "../lib/api";
 import { gsap, ScrollTrigger, useGSAP, MOTION_OK, TABLET_MOTION } from "../lib/gsap";
 import { ajouterJours, aujourdhui, formatNombre, formatPeriode, pluriel } from "../lib/format";
 import { champ, messageErreur, wrap } from "../styles";
@@ -17,13 +20,14 @@ import crossover from "../assets/vitrine/crossover-argent.webp";
 
 // ---------- Filtres (useReducer) ----------
 // ville / dates : recherche envoyée à l'API quand on valide le formulaire ("applique").
-// carburant / boîte / prix / tri : affinage instantané côté client.
+// carburant / boîte / places / prix / tri : affinage instantané côté client.
 const initialFilters = {
   ville: "",
   dateDebut: "",
   dateFin: "",
   carburant: "",
   boite: "",
+  places: "",
   prixMax: "",
   tri: "recent",
   applique: { ville: "", dateDebut: "", dateFin: "" },
@@ -50,7 +54,7 @@ function filtersReducer(state, action) {
       };
     }
     case "reset_affinage":
-      return { ...state, carburant: "", boite: "", prixMax: "", tri: "recent" };
+      return { ...state, carburant: "", boite: "", places: "", prixMax: "", tri: "recent" };
     case "reset":
       return initialFilters;
     default:
@@ -63,11 +67,13 @@ const TRIS = {
   prix_asc: (a, b) => a.prixParJour - b.prixParJour,
   prix_desc: (a, b) => b.prixParJour - a.prixParJour,
   annee: (a, b) => b.annee - a.annee,
+  // Meilleure note d'abord ; à note égale, la plus commentée.
+  note: (a, b) => (b.avis?.moyenne || 0) - (a.avis?.moyenne || 0) || (b.avis?.nombre || 0) - (a.avis?.nombre || 0),
 };
 
 function SkeletonGrid() {
   return (
-    <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
+    <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
       {Array.from({ length: 6 }, (_, i) => (
         <li key={i} className="overflow-hidden rounded-2xl border border-ink/10 bg-surface/50">
           <div className="aspect-[3/2] animate-pulse bg-ink/8" />
@@ -127,10 +133,36 @@ export default function HomePage() {
       (c) =>
         (!filters.carburant || c.carburant === filters.carburant) &&
         (!filters.boite || c.boite === filters.boite) &&
+        (!filters.places || c.places >= Number(filters.places)) &&
         (!filters.prixMax || c.prixParJour <= Number(filters.prixMax))
     );
     return [...list].sort(TRIS[filters.tri]);
-  }, [data, filters.carburant, filters.boite, filters.prixMax, filters.tri]);
+  }, [data, filters.carburant, filters.boite, filters.places, filters.prixMax, filters.tri]);
+
+  // Favoris (clients connectés) : cœur sur chaque carte. Mise à jour immédiate de
+  // l'affichage, puis appel à l'API ; en cas d'erreur, on revient en arrière.
+  const { user } = useAuth();
+  const estClient = user?.role === "client";
+  const favorisReq = useFetch(estClient ? "/favorites/ids" : null);
+  const [favorisLocaux, setFavorisLocaux] = useState(null); // null = pas encore modifié
+  const favoris = favorisLocaux || new Set(favorisReq.data?.ids || []);
+
+  async function basculerFavori(car) {
+    const avant = favoris;
+    const retirer = avant.has(car._id);
+    const apres = new Set(avant);
+    if (retirer) apres.delete(car._id);
+    else apres.add(car._id);
+    setFavorisLocaux(apres);
+    try {
+      if (retirer) await apiRequest(`/favorites/${car._id}`, { method: "DELETE" });
+      else await apiRequest("/favorites", { method: "POST", body: { car: car._id } });
+      toast.success(retirer ? `${car.marque} ${car.modele} retirée des favoris.` : `${car.marque} ${car.modele} ajoutée aux favoris.`);
+    } catch (err) {
+      setFavorisLocaux(avant);
+      toast.error(err.message);
+    }
+  }
 
   // Liens vers une section de l'accueil (#voitures, #recherche) : on y descend, et
   // #recherche place en plus le curseur dans la ville (useRef).
@@ -311,7 +343,7 @@ export default function HomePage() {
             onSubmit={handleSearch}
             role="search"
             aria-label="Rechercher une voiture"
-            className="mt-8 grid gap-3 rounded-2xl border border-ink/15 bg-surface/70 p-3 backdrop-blur-xl sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto]"
+            className="mt-8 grid grid-cols-1 gap-3 rounded-2xl border border-ink/15 bg-surface/70 p-3 backdrop-blur-xl sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto]"
           >
             <div className="relative sm:col-span-2 lg:col-span-1">
               <label htmlFor="recherche-ville" className="sr-only">
@@ -452,7 +484,12 @@ export default function HomePage() {
             <ul className={`grid gap-6 sm:grid-cols-2 lg:grid-cols-3 ${loading ? "opacity-60 transition-opacity" : ""}`}>
               {voitures.map((car) => (
                 <li key={car._id} className="flex">
-                  <CarCard car={car} search={lienSearch} />
+                  <CarCard
+                    car={car}
+                    search={lienSearch}
+                    favori={favoris.has(car._id)}
+                    onFavori={estClient ? basculerFavori : undefined}
+                  />
                 </li>
               ))}
             </ul>
